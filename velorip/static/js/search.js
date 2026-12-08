@@ -24,7 +24,7 @@ export function looksLikeUrlInput(text) {
   if (!trimmed) return false;
   if (/[\r\n]/.test(trimmed)) return true;
   if (/^https?:\/\//i.test(trimmed)) return true;
-  if (/^(www\.|m\.|music\.|touch\.)?(youtube\.com|youtu\.be|dailymotion\.com|dai\.ly)\//i.test(trimmed)) {
+  if (/^(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i.test(trimmed)) {
     return true;
   }
   return false;
@@ -58,7 +58,7 @@ export function startHoverPreview(video, thumbWrap) {
 
   stopHoverPreview();
 
-  const source = video.source === 'dailymotion' ? 'dailymotion' : 'youtube';
+  const source = 'youtube';
   const prefQ = state.settings.previewQuality || '240p';
 
   const ctx = {
@@ -347,9 +347,6 @@ export function requestSuggestions(rawQuery) {
     renderSuggestDropdown(query, localImmediate);
   }
 
-  const engine = state.settings.searchEngine === 'dailymotion' ? 'dailymotion' : 'youtube';
-  const engineLabel = engine === 'dailymotion' ? 'Dailymotion' : 'YouTube';
-
   suggestTimer = setTimeout(async () => {
     if (state.suggestController) state.suggestController.abort();
     const controller = new AbortController();
@@ -357,7 +354,7 @@ export function requestSuggestions(rawQuery) {
 
     try {
       const res = await fetch(
-        `/api/suggest?q=${encodeURIComponent(query)}&engine=${encodeURIComponent(engine)}`,
+        `/api/suggest?q=${encodeURIComponent(query)}`,
         { signal: controller.signal }
       );
       const data = await readJsonResponse(res);
@@ -378,13 +375,13 @@ export function requestSuggestions(rawQuery) {
         const k = String(s).toLowerCase();
         if (!seen.has(k)) {
           seen.add(k);
-          merged.push({ text: String(s), source: engineLabel });
+          merged.push({ text: String(s), source: 'YouTube' });
         }
       }
 
       merged.sort((a, b) => {
-        const sa = fuzzyScore(query, a.text) + (a.source === engineLabel ? 50 : 0);
-        const sb = fuzzyScore(query, b.text) + (b.source === engineLabel ? 50 : 0);
+        const sa = fuzzyScore(query, a.text) + (a.source === 'YouTube' ? 50 : 0);
+        const sb = fuzzyScore(query, b.text) + (b.source === 'YouTube' ? 50 : 0);
         return sb - sa;
       });
 
@@ -406,8 +403,7 @@ export function scheduleLiveSearch(rawQuery) {
     liveSearchTimer = null;
   }
   const clean = rawQuery.trim();
-  const engine = state.settings.searchEngine === 'dailymotion' ? 'dailymotion' : 'youtube';
-  const key = `${engine}:${clean}`;
+  const key = `youtube:${clean}`;
   if (clean.length >= 2 && key !== lastAutoSearchedKey) {
     liveSearchTimer = setTimeout(() => {
       const searchInput = document.getElementById('search-query-input');
@@ -447,9 +443,7 @@ export async function runSearch(rawQuery, limit = 12, opts = {}) {
     return;
   }
 
-  const engine = state.settings.searchEngine === 'dailymotion' ? 'dailymotion' : 'youtube';
-  const engineName = engine === 'dailymotion' ? 'Dailymotion' : 'YouTube';
-  lastAutoSearchedKey = `${engine}:${trimmed}`;
+  lastAutoSearchedKey = `youtube:${trimmed}`;
   if (!opts.fromLive) saveSearchQuery(trimmed);
 
   if (state.inspectController) state.inspectController.abort();
@@ -457,17 +451,17 @@ export async function runSearch(rawQuery, limit = 12, opts = {}) {
   const controller = new AbortController();
   state.searchController = controller;
 
-  if (loadingTextEl) loadingTextEl.textContent = `Searching ${engineName} for "${trimmed}"...`;
+  if (loadingTextEl) loadingTextEl.textContent = `Searching YouTube for "${trimmed}"...`;
   loadingEl.classList.remove('hidden');
   try {
     const res = await fetch('/api/search', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: trimmed, engine, limit }),
+      body: JSON.stringify({ query: trimmed, limit }),
       signal: controller.signal,
     });
     const data = await readJsonResponse(res);
-    if (!res.ok) throw new Error(data.error || `Could not search ${engineName}.`);
+    if (!res.ok) throw new Error(data.error || 'Could not search YouTube.');
 
     state.inspection = null;
     state.searchResult = data;
@@ -475,7 +469,7 @@ export async function runSearch(rawQuery, limit = 12, opts = {}) {
     refreshUsage();
   } catch (err) {
     if (err && err.name === 'AbortError') return;
-    errEl.textContent = err.message || `Unable to search ${engineName}.`;
+    errEl.textContent = err.message || 'Unable to search YouTube.';
     errEl.classList.remove('hidden');
   } finally {
     if (state.searchController === controller) {
@@ -496,7 +490,7 @@ export async function runInspect(rawText, preferPlaylist = false) {
 
   const trimmed = rawText.trim();
   if (!trimmed) {
-    errEl.textContent = 'Paste a valid YouTube or Dailymotion link.';
+    errEl.textContent = 'Paste a valid YouTube link.';
     errEl.classList.remove('hidden');
     return;
   }
@@ -554,7 +548,6 @@ function renderSearchResults(root) {
 
   const panel = el('div', { className: 'panel-flush' });
   const items = Array.isArray(res.items) ? res.items : [];
-  const engineLabel = res.engine === 'dailymotion' ? 'Dailymotion' : 'YouTube';
   const hoverStatus = state.settings.autoPreviewOnHover
     ? `Hover preview: ${state.settings.previewQuality || '240p'}`
     : 'Data Saver: Hover preview off';
@@ -562,7 +555,7 @@ function renderSearchResults(root) {
   panel.appendChild(
     el('div', { className: 'toolbar' }, [
       el('div', {}, [
-        el('h3', { className: 'panel-title', text: `${engineLabel} Search: ${res.query}` }),
+        el('h3', { className: 'panel-title', text: `YouTube Search: ${res.query}` }),
         el('div', {
           className: 'muted-note mono',
           text: `${items.length} result${items.length === 1 ? '' : 's'} · ${hoverStatus} · Click Watch for audio + fullscreen`,
@@ -592,7 +585,7 @@ function renderSearchResults(root) {
   if (items.length === 0) {
     panel.appendChild(
       el('div', { className: 'empty-state' }, [
-        el('h3', { className: 'panel-title', text: `No matching ${engineLabel} videos` }),
+        el('h3', { className: 'panel-title', text: 'No matching YouTube videos' }),
         el('p', { className: 'panel-desc', text: `No results returned for "${res.query}". Try different keywords.` }),
       ])
     );
@@ -636,7 +629,6 @@ function renderSearchResults(root) {
     if (viewText) metaParts.push(viewText);
     if (video.duration > 0) metaParts.push(formatDuration(video.duration));
 
-    const srcKey = video.source === 'dailymotion' ? 'dailymotion' : 'youtube';
     const itemEl = el(
       'div',
       {
@@ -654,8 +646,8 @@ function renderSearchResults(root) {
               onClick: () => runInspect(video.url, false),
             }, [
               el('span', {
-                className: `source-tag ${srcKey} mono`,
-                text: srcKey === 'dailymotion' ? 'DM' : 'YT',
+                className: 'source-tag youtube mono',
+                text: 'YT',
               }),
               document.createTextNode(video.title),
             ]),
@@ -780,12 +772,11 @@ export function renderInspectResult() {
       );
     }
 
-    const srcKey = video.source === 'dailymotion' ? 'dailymotion' : 'youtube';
     const hero = el('div', { className: 'video-hero' }, [
       createThumb(video.thumbnail, video.title, video.duration, 'thumb-lg', () => openWatchPreview(video), 'Click to watch preview'),
       el('div', { className: 'row-text' }, [
         el('h3', { className: 'panel-title' }, [
-          el('span', { className: `source-tag ${srcKey} mono`, text: srcKey === 'dailymotion' ? 'Dailymotion' : 'YouTube' }),
+          el('span', { className: 'source-tag youtube mono', text: 'YouTube' }),
           document.createTextNode(video.title),
         ]),
         el('div', { className: 'meta-line mono' }, [

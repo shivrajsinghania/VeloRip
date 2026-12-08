@@ -226,7 +226,7 @@ export function renderQueue() {
     root.appendChild(
       el('div', { className: 'panel empty-state' }, [
         el('h2', { className: 'panel-title', text: 'No active transfers' }),
-        el('p', { className: 'panel-desc', text: 'Search or inspect a YouTube or Dailymotion video to queue transfers.' }),
+        el('p', { className: 'panel-desc', text: 'Search or inspect a YouTube video to queue transfers.' }),
         el('button', { type: 'button', className: 'btn-primary', text: 'Go to Downloader', onClick: () => actions.switchTab('downloader') }),
       ])
     );
@@ -652,25 +652,6 @@ export function renderSettings() {
     },
   });
 
-  const engineSelect = el('select', {
-    className: 'select-input',
-    onChange: async (e) => {
-      state.settings.searchEngine = e.target.value;
-      persistSettingsLocal();
-      await saveSettingsServer({ searchEngine: e.target.value });
-      document.querySelectorAll('[data-engine]').forEach((btn) => {
-        btn.classList.toggle('active', btn.getAttribute('data-engine') === state.settings.searchEngine);
-      });
-      notify('Default search engine', e.target.value === 'dailymotion' ? 'Dailymotion' : 'YouTube');
-    },
-  });
-  for (const [val, label] of [
-    ['youtube', 'YouTube (Default)'],
-    ['dailymotion', 'Dailymotion'],
-  ]) {
-    engineSelect.appendChild(el('option', { value: val, text: label, selected: state.settings.searchEngine === val }));
-  }
-
   const presetSelect = el('select', {
     className: 'select-input',
     onChange: async (e) => {
@@ -726,13 +707,6 @@ export function renderSettings() {
           hoverCheckbox,
           el('span', { text: 'Enable hover preview' }),
         ]),
-      ]),
-      el('div', { className: 'setting-row' }, [
-        el('div', { className: 'setting-info' }, [
-          el('div', { className: 'setting-title', text: 'Default Search Engine' }),
-          el('div', { className: 'setting-desc', text: 'YouTube is default. You can also switch between YouTube and Dailymotion anytime right next to Search.' }),
-        ]),
-        engineSelect,
       ]),
       el('div', { className: 'setting-row' }, [
         el('div', { className: 'setting-info' }, [

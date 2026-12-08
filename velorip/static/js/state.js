@@ -29,7 +29,6 @@ const IDB_STORE = 'kv';
 export const DEFAULT_SETTINGS = {
   previewQuality: '240p',
   autoPreviewOnHover: false,
-  searchEngine: 'youtube',
   defaultPresetId: localStorage.getItem(PRESET_KEY) || 'mp4-1080p',
   maxConcurrent: Number(localStorage.getItem(CONCURRENCY_KEY)) || 3,
   theme: localStorage.getItem(THEME_KEY) || 'dark',
@@ -280,7 +279,7 @@ export function toTrackedThumbUrl(src) {
     const h = u.hostname.toLowerCase();
     if (
       u.protocol === 'https:' &&
-      (h === 'i.ytimg.com' || h === 'i9.ytimg.com' || h === 'yt3.ggpht.com' || h === 'dmcdn.net' || h.endsWith('.dmcdn.net'))
+      (h === 'i.ytimg.com' || h === 'i9.ytimg.com' || h === 'yt3.ggpht.com')
     ) {
       return `/api/thumb?u=${encodeURIComponent(src)}`;
     }

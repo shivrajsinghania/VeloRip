@@ -1,5 +1,5 @@
 """
-VeloRip — Local YouTube & Dailymotion downloader, previewer, and offline media library.
+VeloRip — Local YouTube downloader, previewer, and offline media library.
 Run `python app.py` or double-click `VeloRip.bat`.
 """
 

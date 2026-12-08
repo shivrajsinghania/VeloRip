@@ -1,13 +1,12 @@
 # VeloRip
 
-Local YouTube and Dailymotion search, low-data previewer, media downloader, and offline playback library powered by Python, `yt-dlp`, SQLite, and FFmpeg.
+Local YouTube search, low-data previewer, media downloader, and offline playback library powered by Python, `yt-dlp`, SQLite, and FFmpeg.
 
 ## Features
 
-- **Dual-Engine Search (YouTube & Dailymotion)**:
-  - YouTube search by default with an instant engine switcher (`YouTube` / `Dailymotion`) right next to the search button.
-  - Live fuzzy autocomplete combining local history with live suggestions, plus debounced auto-search as you type.
-  - Direct URL pasting works seamlessly for both YouTube (`youtube.com`, `youtu.be`, `shorts`, playlists) and Dailymotion (`dailymotion.com`, `dai.ly`, playlists).
+- **YouTube Search & Instant URL Inspection**:
+  - Live fuzzy autocomplete combining local history with YouTube query suggestions, plus debounced auto-search as you type.
+  - Direct URL pasting works seamlessly for YouTube videos (`youtube.com`, `youtu.be`), Shorts, and playlists (single or up to 50 links in batch).
 - **Data-Saver Previews with Audio & Fullscreen**:
   - Watch previews default to **240p** (falling back to 360p when unavailable) and automatically pair separate audio when a stream isn't muxed, so you can always **watch and hear** before downloading.
   - Dedicated **Fullscreen** support in both online previews and offline media playback.
@@ -47,7 +46,7 @@ Local YouTube and Dailymotion search, low-data previewer, media downloader, and 
 └── velorip/
     ├── config.py           # Paths, host/format allowlists, defaults
     ├── db.py               # SQLite WAL persistence (usage, settings, offline library)
-    ├── providers.py        # YouTube & Dailymotion URL parsing, search, suggest, inspect, preview
+    ├── providers.py        # YouTube URL parsing, search, suggest, inspect, preview
     ├── downloader.py       # Download queue workers, yt-dlp args, FFmpeg muxing, library move
     ├── meter.py            # Subprocess yt-dlp socket byte meter
     ├── server.py           # ThreadingHTTPServer REST/SSE/range-proxy handlers

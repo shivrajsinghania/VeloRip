@@ -148,7 +148,7 @@ def build_download_args(job: DownloadJob, output_template: str, client_profile: 
         "-o",
         output_template,
     ]
-    if client_profile and job.source == "youtube":
+    if client_profile:
         args.extend(["--extractor-args", f"youtube:player_client={client_profile}"])
 
     ffmpeg_bin = find_ffmpeg()
@@ -268,7 +268,7 @@ def _run_download_attempt(job: DownloadJob, template: str, client_profile: str |
                 job.broadcast()
                 continue
 
-            if line.startswith("[youtube]") or line.startswith("[dailymotion]"):
+            if line.startswith("[youtube]"):
                 lower_line = line.lower()
                 if "downloading webpage" in lower_line:
                     job.speed_text = "Fetching video page"
@@ -319,9 +319,7 @@ def run_job_thread(job: DownloadJob) -> None:
             return
 
         has_ffmpeg = find_ffmpeg() is not None
-        if job.source == "dailymotion":
-            client_profiles: list[str | None] = [None]
-        elif job.format == "mp4" and not has_ffmpeg:
+        if job.format == "mp4" and not has_ffmpeg:
             client_profiles = ["android,ios", "ios_producer,web_safari,default", "default,android"]
         else:
             client_profiles = [None, "android,ios", "ios,android,ios_producer,web_safari"]

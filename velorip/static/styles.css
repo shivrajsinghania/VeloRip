@@ -345,44 +345,6 @@ body {
   color: var(--text);
 }
 
-/* Engine Switcher beside Search */
-.engine-switch {
-  display: inline-flex;
-  padding: 3px;
-  gap: 2px;
-  border-radius: 6px;
-  background: var(--input-bg);
-  border: 1px solid var(--border);
-  flex-shrink: 0;
-}
-
-.engine-pill {
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 500;
-  padding: 5px 9px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 120ms ease, color 120ms ease;
-}
-
-.engine-pill:hover {
-  color: var(--text);
-}
-
-.engine-pill.active[data-engine="youtube"] {
-  background: rgba(239, 68, 68, 0.14);
-  color: #ef4444;
-}
-
-.engine-pill.active[data-engine="dailymotion"] {
-  background: rgba(59, 130, 246, 0.16);
-  color: var(--accent);
-}
-
 /* Inputs & Suggest */
 .suggest-anchor {
   position: relative;
@@ -744,11 +706,6 @@ body {
 .source-tag.youtube {
   color: #ef4444;
   border-color: rgba(239, 68, 68, 0.35);
-}
-
-.source-tag.dailymotion {
-  color: var(--accent);
-  border-color: rgba(59, 130, 246, 0.35);
 }
 
 .search-item .row-title {

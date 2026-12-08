@@ -34,21 +34,13 @@ ALLOWED_YOUTUBE_HOSTS = {
     "music.youtube.com",
     "youtu.be",
 }
-ALLOWED_DAILYMOTION_HOSTS = {
-    "dailymotion.com",
-    "www.dailymotion.com",
-    "touch.dailymotion.com",
-    "dai.ly",
-}
 ALLOWED_THUMB_HOSTS = {
     "i.ytimg.com",
     "i9.ytimg.com",
     "yt3.ggpht.com",
-    "www.dailymotion.com",
 }
 
 YOUTUBE_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
-DAILYMOTION_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9]{5,16}$")
 PLAYLIST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{5,128}$")
 
 PROGRESS_RE = re.compile(
@@ -59,7 +51,6 @@ ALLOWED_FORMATS = {"mp4", "mp3", "m4a"}
 ALLOWED_VIDEO_QUALITIES = {"2160p", "1440p", "1080p", "720p", "480p", "360p", "240p", "best"}
 ALLOWED_AUDIO_QUALITIES = {"320k", "192k", "128k"}
 ALLOWED_PREVIEW_QUALITIES = {"144p", "240p", "360p", "480p"}
-ALLOWED_SEARCH_ENGINES = {"youtube", "dailymotion"}
 
 MAX_ACTIVE_JOBS = 12
 JOB_TTL_SECONDS = 20 * 60
@@ -74,7 +65,6 @@ USAGE_CATEGORIES = ("download", "preview", "search", "navigation")
 DEFAULT_SETTINGS: dict[str, object] = {
     "previewQuality": "240p",
     "autoPreviewOnHover": False,
-    "searchEngine": "youtube",
     "defaultPresetId": "mp4-1080p",
     "maxConcurrent": 3,
     "theme": "dark",
@@ -82,5 +72,4 @@ DEFAULT_SETTINGS: dict[str, object] = {
 
 
 def is_allowed_thumb_host(host: str) -> bool:
-    h = host.lower()
-    return h in ALLOWED_THUMB_HOSTS or h == "dmcdn.net" or h.endswith(".dmcdn.net")
+    return host.lower() in ALLOWED_THUMB_HOSTS

@@ -187,7 +187,7 @@ export async function openWatchPreview(video) {
   const controller = new AbortController();
   state.watchPreviewController = controller;
 
-  const source = video.source === 'dailymotion' ? 'dailymotion' : 'youtube';
+  const source = 'youtube';
   const prefQ = state.settings.previewQuality || '240p';
 
   const modal = document.getElementById('preview-modal');

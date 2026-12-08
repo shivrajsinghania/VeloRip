@@ -46,10 +46,10 @@ export function switchTab(tab) {
   hideSuggestDropdown();
   state.tab = tab;
   const titles = {
-    downloader: ['Downloader', 'YouTube & Dailymotion search, preview & offline library'],
+    downloader: ['Downloader', 'YouTube search, preview & offline library'],
     queue: ['Transfers', 'Active queue and completed local files'],
     history: ['History & Offline', 'Saved media playable offline without internet'],
-    settings: ['Settings', 'Preview quality, data saver & search defaults'],
+    settings: ['Settings', 'Preview quality, data saver & download defaults'],
   };
   document.getElementById('section-title').textContent = titles[tab][0];
   document.getElementById('section-subtitle').textContent = titles[tab][1];
@@ -85,20 +85,7 @@ function updateBatchCounter() {
   const uniqueCount = new Set(tokens).size;
   const label = document.getElementById('batch-count-label');
   if (label) {
-    label.textContent = `${uniqueCount} link${uniqueCount === 1 ? '' : 's'} detected · YouTube & Dailymotion supported`;
-  }
-}
-
-function syncEnginePills() {
-  const active = state.settings.searchEngine === 'dailymotion' ? 'dailymotion' : 'youtube';
-  document.querySelectorAll('[data-engine]').forEach((btn) => {
-    btn.classList.toggle('active', btn.getAttribute('data-engine') === active);
-  });
-  const searchInput = document.getElementById('search-query-input');
-  if (searchInput) {
-    searchInput.placeholder = active === 'dailymotion'
-      ? 'Search Dailymotion videos (episodes, shows, clips)...'
-      : 'Search YouTube videos, music, channels...';
+    label.textContent = `${uniqueCount} link${uniqueCount === 1 ? '' : 's'} detected · YouTube supported`;
   }
 }
 
@@ -141,27 +128,6 @@ async function init() {
     btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
   });
 
-  // Search engine switcher pills (YouTube | Dailymotion)
-  syncEnginePills();
-  document.querySelectorAll('[data-engine]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const nextEngine = btn.getAttribute('data-engine') === 'dailymotion' ? 'dailymotion' : 'youtube';
-      if (state.settings.searchEngine === nextEngine) return;
-      state.settings.searchEngine = nextEngine;
-      persistSettingsLocal();
-      syncEnginePills();
-      saveSettingsServer({ searchEngine: nextEngine });
-
-      const searchInput = document.getElementById('search-query-input');
-      const singleInput = document.getElementById('single-url-input');
-      if (state.inputMode === 'search' && searchInput.value.trim().length >= 2) {
-        runSearch(searchInput.value.trim(), 12);
-      } else if (state.inputMode === 'single' && singleInput.value.trim().length >= 2 && !looksLikeUrlInput(singleInput.value)) {
-        requestSuggestions(singleInput.value);
-      }
-    });
-  });
-
   const singleBtn = document.getElementById('mode-single-btn');
   const searchBtn = document.getElementById('mode-search-btn');
   const batchBtn = document.getElementById('mode-batch-btn');
@@ -190,11 +156,11 @@ async function init() {
 
     if (inputHint) {
       if (mode === 'search') {
-        inputHint.textContent = 'Fuzzy autocomplete + live results · YouTube & Dailymotion';
+        inputHint.textContent = 'Fuzzy autocomplete + live results · YouTube';
       } else if (mode === 'batch') {
-        inputHint.textContent = 'Paste up to 50 YouTube or Dailymotion links (one per line)';
+        inputHint.textContent = 'Paste up to 50 YouTube links (one per line)';
       } else {
-        inputHint.textContent = 'URL or keywords · YouTube & Dailymotion supported';
+        inputHint.textContent = 'URL or keywords · YouTube supported';
       }
     }
 
@@ -363,7 +329,6 @@ async function init() {
         state.defaultPresetId = state.settings.defaultPresetId || state.defaultPresetId;
         state.maxConcurrent = Number(state.settings.maxConcurrent) || state.maxConcurrent;
         defSelect.value = state.defaultPresetId;
-        syncEnginePills();
         persistSettingsLocal();
       }
 

@@ -432,9 +432,8 @@ class VeloRipHandler(BaseHTTPRequestHandler):
 
         if route == "/api/suggest":
             q = (query_params.get("q") or [""])[0]
-            engine = (query_params.get("engine") or ["youtube"])[0]
-            suggestions = fetch_suggestions(q, engine=engine)
-            self.send_json(HTTPStatus.OK, {"query": q, "engine": engine, "suggestions": suggestions})
+            suggestions = fetch_suggestions(q)
+            self.send_json(HTTPStatus.OK, {"query": q, "engine": "youtube", "suggestions": suggestions})
             return
 
         if route == "/api/thumb":
@@ -506,10 +505,10 @@ class VeloRipHandler(BaseHTTPRequestHandler):
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "File is not available."})
             return
 
-        preview_info_match = re.match(r"^/api/preview/(?:(youtube|dailymotion)/)?([A-Za-z0-9_-]{5,16})/info$", route)
+        preview_info_match = re.match(r"^/api/preview/(?:youtube/)?([A-Za-z0-9_-]{11})/info$", route)
         if preview_info_match:
-            source = preview_info_match.group(1) or "youtube"
-            video_id = preview_info_match.group(2)
+            source = "youtube"
+            video_id = preview_info_match.group(1)
             mode = "watch" if query_params.get("mode", ["hover"])[0] == "watch" else "hover"
             settings = get_settings()
             pref_q = query_params.get("q", [str(settings.get("previewQuality") or "240p")])[0]
@@ -537,12 +536,12 @@ class VeloRipHandler(BaseHTTPRequestHandler):
             return
 
         preview_stream_match = re.match(
-            r"^/api/preview/(?:(youtube|dailymotion)/)?([A-Za-z0-9_-]{5,16})/(stream|audio)$", route
+            r"^/api/preview/(?:youtube/)?([A-Za-z0-9_-]{11})/(stream|audio)$", route
         )
         if preview_stream_match:
-            source = preview_stream_match.group(1) or "youtube"
-            video_id = preview_stream_match.group(2)
-            track = "audio" if preview_stream_match.group(3) == "audio" else "video"
+            source = "youtube"
+            video_id = preview_stream_match.group(1)
+            track = "audio" if preview_stream_match.group(2) == "audio" else "video"
             mode = "watch" if query_params.get("mode", ["hover"])[0] == "watch" else "hover"
             settings = get_settings()
             pref_q = query_params.get("q", [str(settings.get("previewQuality") or "240p")])[0]
@@ -571,9 +570,8 @@ class VeloRipHandler(BaseHTTPRequestHandler):
                 if not isinstance(raw_query, str) or not raw_query.strip():
                     self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Enter something to search."})
                     return
-                engine = str(body.get("engine") or "youtube")
                 limit = safe_int(body.get("limit"), 12) or 12
-                result = search_media(raw_query, engine=engine, limit=limit)
+                result = search_media(raw_query, limit=limit)
                 self.send_json(HTTPStatus.OK, result)
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
                 self.close_connection = True
@@ -586,7 +584,7 @@ class VeloRipHandler(BaseHTTPRequestHandler):
                 body = self.read_json_body()
                 raw_input = body.get("input")
                 if not isinstance(raw_input, str) or not raw_input.strip():
-                    self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Paste a YouTube or Dailymotion link."})
+                    self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Paste a YouTube link."})
                     return
                 prefer_playlist = body.get("preferPlaylist") is True
                 result = inspect_input(raw_input, prefer_playlist)
@@ -614,7 +612,7 @@ class VeloRipHandler(BaseHTTPRequestHandler):
 
                 parsed_url = validate_media_url(url)
                 if not parsed_url or not parsed_url.get("videoId"):
-                    self.send_json(HTTPStatus.BAD_REQUEST, {"error": "A valid YouTube or Dailymotion video URL is required."})
+                    self.send_json(HTTPStatus.BAD_REQUEST, {"error": "A valid YouTube video URL is required."})
                     return
                 if fmt not in ALLOWED_FORMATS:
                     self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Unsupported format."})

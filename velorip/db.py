@@ -11,7 +11,6 @@ from typing import Any
 
 from .config import (
     ALLOWED_PREVIEW_QUALITIES,
-    ALLOWED_SEARCH_ENGINES,
     DB_PATH,
     DEFAULT_SETTINGS,
     LEGACY_USAGE_FILE,
@@ -231,8 +230,6 @@ def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
         clean["previewQuality"] = patch["previewQuality"]
     if "autoPreviewOnHover" in patch and isinstance(patch["autoPreviewOnHover"], bool):
         clean["autoPreviewOnHover"] = patch["autoPreviewOnHover"]
-    if "searchEngine" in patch and patch["searchEngine"] in ALLOWED_SEARCH_ENGINES:
-        clean["searchEngine"] = patch["searchEngine"]
     if "defaultPresetId" in patch and isinstance(patch["defaultPresetId"], str) and len(patch["defaultPresetId"]) <= 32:
         clean["defaultPresetId"] = patch["defaultPresetId"]
     if "maxConcurrent" in patch:

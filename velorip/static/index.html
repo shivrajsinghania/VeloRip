@@ -70,7 +70,7 @@
           <div class="topbar-left">
             <span class="mobile-brand">VeloRip</span>
             <h1 class="topbar-title" id="section-title">Downloader</h1>
-            <span class="topbar-subtitle" id="section-subtitle">YouTube &amp; Dailymotion search, preview &amp; offline library</span>
+            <span class="topbar-subtitle" id="section-subtitle">YouTube search, preview &amp; offline library</span>
           </div>
 
           <div class="mobile-tabs">
@@ -104,7 +104,7 @@
                   <button type="button" class="seg-btn" id="mode-search-btn">Search</button>
                   <button type="button" class="seg-btn" id="mode-batch-btn">Batch URLs</button>
                 </div>
-                <span class="muted-note mono" id="input-hint">URL or keywords · YouTube &amp; Dailymotion supported</span>
+                <span class="muted-note mono" id="input-hint">URL or keywords · YouTube supported</span>
               </div>
 
               <form id="inspect-form" class="inspect-form" autocomplete="off">
@@ -117,14 +117,10 @@
                       autocomplete="off"
                       spellcheck="false"
                       class="text-input mono"
-                      placeholder="Paste YouTube / Dailymotion URL or type keywords to search..."
+                      placeholder="Paste YouTube URL or type keywords to search..."
                       aria-label="Media URL or Search Query"
                     />
                     <button type="button" class="btn-outline" id="paste-btn">Paste</button>
-                    <div class="engine-switch" role="group" aria-label="Search engine">
-                      <button type="button" class="engine-pill active" data-engine="youtube">YouTube</button>
-                      <button type="button" class="engine-pill" data-engine="dailymotion">Dailymotion</button>
-                    </div>
                     <button type="submit" class="btn-primary" id="inspect-submit-btn">Inspect</button>
                   </div>
 
@@ -136,14 +132,10 @@
                       autocomplete="off"
                       spellcheck="true"
                       class="text-input"
-                      placeholder="Search YouTube or Dailymotion..."
+                      placeholder="Search YouTube videos, music, channels..."
                       aria-label="Search media"
                     />
                     <button type="button" class="btn-outline" id="search-clear-btn">Clear</button>
-                    <div class="engine-switch" role="group" aria-label="Search engine">
-                      <button type="button" class="engine-pill active" data-engine="youtube">YouTube</button>
-                      <button type="button" class="engine-pill" data-engine="dailymotion">Dailymotion</button>
-                    </div>
                     <button type="submit" class="btn-primary" id="search-submit-btn">Search</button>
                   </div>
 
@@ -156,11 +148,11 @@
                     rows="5"
                     spellcheck="false"
                     class="textarea-input mono"
-                    placeholder="Paste YouTube or Dailymotion links (one per line, up to 50):&#10;https://www.youtube.com/watch?v=...&#10;https://www.dailymotion.com/video/...&#10;https://www.youtube.com/playlist?list=..."
+                    placeholder="Paste YouTube links (one per line, up to 50):&#10;https://www.youtube.com/watch?v=...&#10;https://youtu.be/...&#10;https://www.youtube.com/playlist?list=..."
                     aria-label="Multiple Media URLs"
                   ></textarea>
                   <div class="batch-actions">
-                    <span class="muted-note mono" id="batch-count-label">0 links detected · YouTube &amp; Dailymotion supported</span>
+                    <span class="muted-note mono" id="batch-count-label">0 links detected · YouTube supported</span>
                     <div class="toolbar-group">
                       <button type="button" class="btn-outline btn-sm" id="batch-clear-btn">Clear</button>
                       <button type="submit" class="btn-primary btn-sm" id="batch-submit-btn">Inspect Batch</button>
@@ -182,8 +174,8 @@
 
             <div id="downloader-guide" class="quick-strip">
               <div class="quick-cell">
-                <span class="quick-k mono">YOUTUBE &amp; DAILYMOTION</span>
-                <span class="muted-note">Switch engines beside Search or paste any YouTube / Dailymotion URL directly.</span>
+                <span class="quick-k mono">YOUTUBE SEARCH &amp; URLS</span>
+                <span class="muted-note">Search YouTube with fuzzy autocomplete or paste any video, Shorts, or playlist link directly.</span>
               </div>
               <div class="quick-cell">
                 <span class="quick-k mono">DATA SAVER PREVIEWS</span>

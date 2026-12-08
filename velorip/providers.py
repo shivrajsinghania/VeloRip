@@ -1,10 +1,9 @@
-"""Media provider logic for YouTube and Dailymotion (URL validation, search, suggest, inspect, preview)."""
+"""Media provider logic for YouTube (URL validation, search, suggest, inspect, preview)."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
-import math
 import re
 import shutil
 import subprocess
@@ -18,10 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from .config import (
-    ALLOWED_DAILYMOTION_HOSTS,
     ALLOWED_PREVIEW_QUALITIES,
     ALLOWED_YOUTUBE_HOSTS,
-    DAILYMOTION_VIDEO_ID_RE,
     INSPECT_CACHE_TTL_SECONDS,
     MAX_SEARCH_RESULTS,
     METER_FILE,
@@ -205,7 +202,7 @@ def validate_media_url(raw_input: str) -> dict[str, Any] | None:
 
     normalized = trimmed
     if not re.match(r"^https?://", normalized, re.IGNORECASE):
-        if re.match(r"^(www\.|m\.|music\.|touch\.)?(youtube\.com|youtu\.be|dailymotion\.com|dai\.ly)/", normalized, re.IGNORECASE):
+        if re.match(r"^(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/", normalized, re.IGNORECASE):
             normalized = f"https://{normalized}"
         else:
             return None
@@ -218,55 +215,6 @@ def validate_media_url(raw_input: str) -> dict[str, Any] | None:
 
     host = (parsed.hostname or "").lower()
     segments = [seg for seg in parsed.path.split("/") if seg]
-
-    # Dailymotion URLs
-    if host in ALLOWED_DAILYMOTION_HOSTS:
-        if host == "dai.ly" and segments and DAILYMOTION_VIDEO_ID_RE.match(segments[0]):
-            vid = segments[0]
-            return {
-                "source": "dailymotion",
-                "originalUrl": trimmed,
-                "canonicalUrl": f"https://www.dailymotion.com/video/{vid}",
-                "kind": "video",
-                "videoId": vid,
-                "playlistId": None,
-                "playlistUrl": None,
-            }
-        first = segments[0].lower() if segments else ""
-        if first == "video" and len(segments) >= 2 and DAILYMOTION_VIDEO_ID_RE.match(segments[1]):
-            vid = segments[1]
-            return {
-                "source": "dailymotion",
-                "originalUrl": trimmed,
-                "canonicalUrl": f"https://www.dailymotion.com/video/{vid}",
-                "kind": "video",
-                "videoId": vid,
-                "playlistId": None,
-                "playlistUrl": None,
-            }
-        if first == "embed" and len(segments) >= 3 and segments[1].lower() == "video" and DAILYMOTION_VIDEO_ID_RE.match(segments[2]):
-            vid = segments[2]
-            return {
-                "source": "dailymotion",
-                "originalUrl": trimmed,
-                "canonicalUrl": f"https://www.dailymotion.com/video/{vid}",
-                "kind": "video",
-                "videoId": vid,
-                "playlistId": None,
-                "playlistUrl": None,
-            }
-        if first == "playlist" and len(segments) >= 2 and PLAYLIST_ID_RE.match(segments[1]):
-            pl_id = segments[1]
-            pl_url = f"https://www.dailymotion.com/playlist/{pl_id}"
-            return {
-                "source": "dailymotion",
-                "originalUrl": trimmed,
-                "canonicalUrl": pl_url,
-                "kind": "playlist",
-                "playlistId": pl_id,
-                "playlistUrl": pl_url,
-            }
-        return None
 
     # YouTube URLs
     if host not in ALLOWED_YOUTUBE_HOSTS:
@@ -328,14 +276,10 @@ def validate_media_url(raw_input: str) -> dict[str, Any] | None:
 def validate_video_id_for_source(source: str, video_id: str) -> bool:
     if source == "youtube":
         return bool(YOUTUBE_VIDEO_ID_RE.match(video_id))
-    if source == "dailymotion":
-        return bool(DAILYMOTION_VIDEO_ID_RE.match(video_id))
     return False
 
 
 def canonical_video_url(source: str, video_id: str) -> str:
-    if source == "dailymotion":
-        return f"https://www.dailymotion.com/video/{video_id}"
     return f"https://www.youtube.com/watch?v={video_id}"
 
 
@@ -584,7 +528,7 @@ def inspect_single_video(video_id: str, canonical_url: str, source: str = "youtu
             "videoId": vid,
             "url": canonical_video_url(source, vid),
             "title": info.get("title") or "Untitled Video",
-            "channel": info.get("channel") or info.get("uploader") or ("Dailymotion" if source == "dailymotion" else "YouTube"),
+            "channel": info.get("channel") or info.get("uploader") or "YouTube",
             "duration": safe_int(info.get("duration"), 0),
             "thumbnail": info.get("thumbnail") or build_thumbnail_url(vid, source),
             "thumbnailOriginal": info.get("thumbnail") or build_original_thumbnail_url(vid, source),
@@ -665,12 +609,12 @@ def inspect_playlist(playlist_url: str, source: str = "youtube") -> dict[str, An
 def inspect_input(raw_input: str, prefer_playlist: bool = False) -> dict[str, Any]:
     tokens = extract_urls(raw_input)
     if not tokens:
-        raise ValueError("Paste a YouTube or Dailymotion video/playlist link.")
+        raise ValueError("Paste a YouTube video or playlist link.")
 
     if len(tokens) == 1:
         parsed = validate_media_url(tokens[0])
         if not parsed:
-            raise ValueError("Enter a valid YouTube or Dailymotion video/playlist link.")
+            raise ValueError("Enter a valid YouTube video or playlist link.")
         source = parsed["source"]
         if parsed["kind"] == "playlist" or (prefer_playlist and parsed.get("playlistUrl")):
             return inspect_playlist(parsed["playlistUrl"], source=source)
@@ -691,7 +635,7 @@ def inspect_input(raw_input: str, prefer_playlist: bool = False) -> dict[str, An
     for token in tokens:
         parsed = validate_media_url(token)
         if not parsed:
-            errors.append({"url": token, "reason": "Not a recognized YouTube or Dailymotion URL."})
+            errors.append({"url": token, "reason": "Not a recognized YouTube URL."})
             continue
         source = parsed["source"]
         try:
@@ -722,294 +666,15 @@ def inspect_input(raw_input: str, prefer_playlist: bool = False) -> dict[str, An
     }
 
 
-def _tokenize_search_text(text: str) -> list[str]:
-    return re.findall(r"[^\W_]+", text.lower(), re.UNICODE)
-
-
-def _levenshtein_similarity(a: str, b: str) -> float:
-    if a == b:
-        return 1.0
-    la, lb = len(a), len(b)
-    if la == 0 or lb == 0:
-        return 0.0
-    if abs(la - lb) > max(la, lb) * 0.5:
-        return 0.0
-    prev = list(range(lb + 1))
-    for i, ca in enumerate(a, 1):
-        curr = [i]
-        for j, cb in enumerate(b, 1):
-            cost = 0 if ca == cb else 1
-            curr.append(min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost))
-        prev = curr
-    dist = prev[lb]
-    return 1.0 - (dist / max(la, lb))
-
-
-def _token_match_strength(q_tok: str, doc_tokens: list[str]) -> float:
-    if not doc_tokens:
-        return 0.0
-    best = 0.0
-    for dt in doc_tokens:
-        if dt == q_tok:
-            return 1.0
-        if len(q_tok) >= 4 and len(dt) >= 4:
-            if dt.startswith(q_tok) or q_tok.startswith(dt):
-                ratio = min(len(q_tok), len(dt)) / max(len(q_tok), len(dt))
-                if ratio >= 0.72:
-                    best = max(best, 0.9 * ratio)
-                    continue
-        sim = _levenshtein_similarity(q_tok, dt)
-        if sim >= 0.75:
-            best = max(best, sim)
-    return best
-
-
-def _canonicalize_query_via_suggest(query: str) -> str:
-    """Use spell-aware query completion to fix typos universally without altering user intent."""
-    q_tokens = _tokenize_search_text(query)
-    if not q_tokens:
-        return query
-    try:
-        suggestions = fetch_suggestions(query, engine="youtube")
-    except Exception:
-        return query
-    if not suggestions:
-        return query
-
-    best_cand = query
-    best_score = 0.0
-    q_joined = "".join(q_tokens)
-
-    for cand in suggestions[:6]:
-        c_tokens = _tokenize_search_text(cand)
-        if not c_tokens or c_tokens == q_tokens:
-            continue
-
-        if len(c_tokens) == len(q_tokens):
-            pair_sims: list[float] = []
-            valid = True
-            for qt, ct in zip(q_tokens, c_tokens):
-                if qt == ct:
-                    pair_sims.append(1.0)
-                    continue
-                sim = _levenshtein_similarity(qt, ct)
-                same_head = bool(qt and ct and qt[0] == ct[0] and len(qt) >= 4 and len(ct) >= 4)
-                if sim >= 0.70 or (same_head and sim >= 0.62):
-                    pair_sims.append(sim)
-                else:
-                    valid = False
-                    break
-            if valid:
-                avg_sim = sum(pair_sims) / len(pair_sims)
-                if avg_sim > best_score:
-                    best_score = avg_sim
-                    best_cand = cand
-        elif abs(len(c_tokens) - len(q_tokens)) <= 1:
-            c_joined = "".join(c_tokens)
-            sim_joined = _levenshtein_similarity(q_joined, c_joined)
-            if sim_joined >= 0.85 and sim_joined > best_score:
-                best_score = sim_joined
-                best_cand = cand
-
-    return best_cand
-
-
-def _search_dailymotion_api(query: str, limit: int) -> list[dict[str, Any]]:
-    extended_fields = (
-        "id,title,duration,owner.screenname,owner.verified,channel,tags,explicit,"
-        "thumbnail_240_url,thumbnail_480_url,views_total,url"
-    )
-    core_fields = "id,title,duration,owner.screenname,thumbnail_240_url,thumbnail_480_url,views_total,url"
-
-    def _fetch(fields: str) -> dict[str, Any]:
-        url = (
-            "https://api.dailymotion.com/videos?search="
-            + urllib.parse.quote(query)
-            + f"&fields={fields}&limit={limit}&sort=relevance&family_filter=true"
-        )
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            raw = resp.read()
-            record_usage("search", rx=len(raw), tx=len(url.encode("utf-8")), count=1)
-            return json.loads(raw.decode("utf-8"))
-
-    try:
-        data = _fetch(extended_fields)
-    except urllib.error.HTTPError as err:
-        if err.code == 400:
-            data = _fetch(core_fields)
-        else:
-            raise
-
-    rows = data.get("list") or []
-    items: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for idx, row in enumerate(rows):
-        if not isinstance(row, dict):
-            continue
-        if row.get("explicit") is True or row.get("is_explicit") is True:
-            continue
-        vid = str(row.get("id") or "").strip()
-        if not DAILYMOTION_VIDEO_ID_RE.match(vid) or vid in seen:
-            continue
-        seen.add(vid)
-        thumb = str(row.get("thumbnail_240_url") or row.get("thumbnail_480_url") or "")
-        thumb_orig = str(row.get("thumbnail_480_url") or thumb)
-        raw_tags = row.get("tags")
-        tags_text = " ".join(str(t) for t in raw_tags) if isinstance(raw_tags, list) else str(raw_tags or "")
-        items.append({
-            "source": "dailymotion",
-            "videoId": vid,
-            "url": f"https://www.dailymotion.com/video/{vid}",
-            "title": str(row.get("title") or "Untitled Video"),
-            "channel": str(row.get("owner.screenname") or "Dailymotion"),
-            "duration": safe_int(row.get("duration"), 0),
-            "viewCount": row.get("views_total"),
-            "thumbnail": thumb,
-            "thumbnailOriginal": thumb_orig,
-            "_tags": tags_text,
-            "_category": str(row.get("channel") or ""),
-            "_verified": bool(row.get("owner.verified")),
-            "_api_rank": idx,
-        })
-    return items
-
-
-def _rank_and_filter_dailymotion(
-    candidates: list[dict[str, Any]],
-    effective_query: str,
-    raw_query: str,
-    limit: int,
-) -> list[dict[str, Any]]:
-    if not candidates:
-        return []
-
-    q_tokens = _tokenize_search_text(effective_query)
-    raw_tokens = _tokenize_search_text(raw_query)
-    if not q_tokens:
-        q_tokens = raw_tokens
-
-    n_docs = len(candidates)
-    doc_records: list[dict[str, Any]] = []
-    for item in candidates:
-        title_toks = _tokenize_search_text(item.get("title", ""))
-        tag_toks = _tokenize_search_text(item.get("_tags", ""))
-        chan_toks = _tokenize_search_text(item.get("channel", ""))
-        all_toks = title_toks + tag_toks + chan_toks
-        doc_records.append({
-            "item": item,
-            "title_toks": title_toks,
-            "tag_toks": tag_toks,
-            "chan_toks": chan_toks,
-            "all_toks": all_toks,
-        })
-
-    if not q_tokens:
-        cleaned = []
-        for rec in doc_records[:limit]:
-            out = {k: v for k, v in rec["item"].items() if not k.startswith("_")}
-            cleaned.append(out)
-        return cleaned
-
-    # Compute IDF weights across the candidate pool
-    dfs: dict[str, int] = {}
-    for qt in q_tokens:
-        dfs[qt] = sum(1 for rec in doc_records if _token_match_strength(qt, rec["all_toks"]) >= 0.78)
-
-    idfs: dict[str, float] = {
-        qt: max(0.5, math.log(1.0 + (n_docs - dfs[qt] + 0.5) / (dfs[qt] + 0.5)))
-        for qt in q_tokens
-    }
-
-    # Identify primary anchor token: non-numeric token weighted by specificity (IDF, length, earliest position)
-    non_num = [qt for qt in q_tokens if not qt.isdigit()]
-    anchor_pool = non_num if non_num else q_tokens
-    pos_map = {qt: idx for idx, qt in enumerate(q_tokens)}
-    anchor_sorted = sorted(
-        set(anchor_pool),
-        key=lambda t: (round(idfs[t] + min(len(t), 12) * 0.18, 4), len(t), -pos_map.get(t, 99)),
-        reverse=True,
-    )
-    primary_anchors = anchor_sorted[:1]
-
-    eff_lower = effective_query.lower()
-    scored: list[dict[str, Any]] = []
-
-    for rec in doc_records:
-        item = rec["item"]
-        matched_count = 0
-        bm25_sum = 0.0
-        anchor_hits = 0
-
-        for qt in q_tokens:
-            t_score = _token_match_strength(qt, rec["title_toks"])
-            g_score = _token_match_strength(qt, rec["tag_toks"])
-            c_score = _token_match_strength(qt, rec["chan_toks"])
-            best_f = max(t_score, g_score, c_score)
-            if best_f >= 0.75:
-                matched_count += 1
-            field_w = t_score * 2.2 + g_score * 1.1 + c_score * 0.65
-            bm25_sum += idfs[qt] * field_w
-            if qt in primary_anchors and best_f >= 0.75:
-                anchor_hits += 1
-
-        # Also credit raw query tokens in case user typed an intentional brand/spelling
-        if raw_tokens != q_tokens:
-            for rt in raw_tokens:
-                if rt not in q_tokens and _token_match_strength(rt, rec["title_toks"] + rec["tag_toks"]) >= 0.85:
-                    bm25_sum += 1.0
-                    if rt not in primary_anchors:
-                        anchor_hits = max(anchor_hits, 1)
-
-        title_lower = item.get("title", "").lower()
-        phrase_bonus = 2.0 if eff_lower in title_lower else 0.0
-        views = max(0, safe_int(item.get("viewCount"), 0))
-        pop_bonus = 0.12 * math.log10(views + 10) + (0.45 if item.get("_verified") else 0.0)
-        coverage = matched_count / len(q_tokens)
-        total_score = bm25_sum + phrase_bonus + pop_bonus
-
-        scored.append({
-            "item": item,
-            "anchor_hits": anchor_hits,
-            "coverage": coverage,
-            "score": total_score,
-            "api_rank": item.get("_api_rank", 999),
-        })
-
-    # If enough candidates match the primary anchor(s), exclude off-topic tail candidates
-    anchor_matched = [s for s in scored if s["anchor_hits"] > 0]
-    if len(q_tokens) >= 2 and len(anchor_matched) >= min(limit, 3):
-        pool = [s for s in scored if s["anchor_hits"] > 0 or s["coverage"] >= 0.85]
-    else:
-        pool = scored
-
-    pool.sort(
-        key=lambda s: (
-            s["anchor_hits"] > 0,
-            round(s["coverage"], 2),
-            s["score"],
-            -s["api_rank"],
-        ),
-        reverse=True,
-    )
-
-    out_items: list[dict[str, Any]] = []
-    for s in pool[:limit]:
-        cleaned = {k: v for k, v in s["item"].items() if not k.startswith("_")}
-        out_items.append(cleaned)
-    return out_items
-
-
-def search_media(raw_query: str, engine: str = "youtube", limit: int = 12) -> dict[str, Any]:
+def search_media(raw_query: str, limit: int = 12) -> dict[str, Any]:
     query = re.sub(r"\s+", " ", raw_query).strip()
     if not query:
         raise ValueError("Enter a search query.")
     if len(query) > 200:
         raise ValueError("Search query is too long (max 200 characters).")
 
-    safe_engine = "dailymotion" if engine == "dailymotion" else "youtube"
     safe_limit = max(1, min(MAX_SEARCH_RESULTS, limit))
-    cache_key = f"{safe_engine}:{safe_limit}:{query.lower()}"
+    cache_key = f"youtube:{safe_limit}:{query.lower()}"
 
     now = time.time()
     with _SEARCH_CACHE_LOCK:
@@ -1018,92 +683,44 @@ def search_media(raw_query: str, engine: str = "youtube", limit: int = 12) -> di
             return cached[1]
 
     items: list[dict[str, Any]] = []
-    if safe_engine == "dailymotion":
-        effective_query = _canonicalize_query_via_suggest(query)
-        pool_limit = min(50, max(30, safe_limit * 3))
-        candidates: list[dict[str, Any]] = []
-        seen_dm: set[str] = set()
-
-        try:
-            for q_variant in ([effective_query, query] if effective_query.lower() != query.lower() else [query]):
-                batch = _search_dailymotion_api(q_variant, pool_limit)
-                for row in batch:
-                    if row["videoId"] not in seen_dm:
-                        seen_dm.add(row["videoId"])
-                        candidates.append(row)
-                if len(candidates) >= pool_limit:
-                    break
-            items = _rank_and_filter_dailymotion(candidates, effective_query, query, safe_limit)
-        except Exception:
-            info = run_yt_dlp_json(
-                ["--flat-playlist", "--dump-single-json", "--no-warnings", f"dmsearch{pool_limit}:{effective_query}"],
-                timeout=45,
-                usage_category="search",
-            )
-            seen_ids: set[str] = set()
-            for idx, entry in enumerate(info.get("entries") or []):
-                if not isinstance(entry, dict):
-                    continue
-                vid = str(entry.get("id") or "").strip()
-                if not DAILYMOTION_VIDEO_ID_RE.match(vid) or vid in seen_ids:
-                    continue
-                seen_ids.add(vid)
-                thumbs = entry.get("thumbnails") or []
-                thumb = str(thumbs[-1].get("url") or "") if thumbs and isinstance(thumbs[-1], dict) else ""
-                candidates.append({
-                    "source": "dailymotion",
-                    "videoId": vid,
-                    "url": canonical_video_url("dailymotion", vid),
-                    "title": str(entry.get("title") or "Untitled Video"),
-                    "channel": entry.get("channel") or entry.get("uploader") or "Dailymotion",
-                    "duration": safe_int(entry.get("duration"), 0),
-                    "viewCount": entry.get("view_count"),
-                    "thumbnail": thumb,
-                    "thumbnailOriginal": thumb,
-                    "_tags": "",
-                    "_verified": False,
-                    "_api_rank": idx,
-                })
-            items = _rank_and_filter_dailymotion(candidates, effective_query, query, safe_limit)
-    else:
-        info = run_yt_dlp_json(
-            ["--flat-playlist", "--dump-single-json", "--no-warnings", f"ytsearch{safe_limit}:{query}"],
-            timeout=45,
-            usage_category="search",
-        )
-        seen_ids = set()
-        for entry in info.get("entries") or []:
-            if not isinstance(entry, dict):
-                continue
-            vid = str(entry.get("id") or "").strip()
-            title = str(entry.get("title") or "").strip()
-            if not YOUTUBE_VIDEO_ID_RE.match(vid) or vid in seen_ids:
-                continue
-            if title in {"[Private video]", "[Deleted video]"}:
-                continue
-            seen_ids.add(vid)
-            dur = safe_int(entry.get("duration"), 0)
-            thumbs = entry.get("thumbnails") or []
-            thumb = ""
-            if isinstance(thumbs, list) and thumbs:
-                last_thumb = thumbs[-1]
-                if isinstance(last_thumb, dict):
-                    thumb = str(last_thumb.get("url") or "")
-            items.append({
-                "source": "youtube",
-                "videoId": vid,
-                "url": canonical_video_url("youtube", vid),
-                "title": title or "Untitled Video",
-                "channel": entry.get("channel") or entry.get("uploader") or "YouTube",
-                "duration": dur,
-                "viewCount": entry.get("view_count"),
-                "thumbnail": thumb or build_thumbnail_url(vid, "youtube"),
-                "thumbnailOriginal": build_original_thumbnail_url(vid, "youtube"),
-            })
+    info = run_yt_dlp_json(
+        ["--flat-playlist", "--dump-single-json", "--no-warnings", f"ytsearch{safe_limit}:{query}"],
+        timeout=45,
+        usage_category="search",
+    )
+    seen_ids: set[str] = set()
+    for entry in info.get("entries") or []:
+        if not isinstance(entry, dict):
+            continue
+        vid = str(entry.get("id") or "").strip()
+        title = str(entry.get("title") or "").strip()
+        if not YOUTUBE_VIDEO_ID_RE.match(vid) or vid in seen_ids:
+            continue
+        if title in {"[Private video]", "[Deleted video]"}:
+            continue
+        seen_ids.add(vid)
+        dur = safe_int(entry.get("duration"), 0)
+        thumbs = entry.get("thumbnails") or []
+        thumb = ""
+        if isinstance(thumbs, list) and thumbs:
+            last_thumb = thumbs[-1]
+            if isinstance(last_thumb, dict):
+                thumb = str(last_thumb.get("url") or "")
+        items.append({
+            "source": "youtube",
+            "videoId": vid,
+            "url": canonical_video_url("youtube", vid),
+            "title": title or "Untitled Video",
+            "channel": entry.get("channel") or entry.get("uploader") or "YouTube",
+            "duration": dur,
+            "viewCount": entry.get("view_count"),
+            "thumbnail": thumb or build_thumbnail_url(vid, "youtube"),
+            "thumbnailOriginal": build_original_thumbnail_url(vid, "youtube"),
+        })
 
     result = {
         "kind": "search",
-        "engine": safe_engine,
+        "engine": "youtube",
         "query": query,
         "limit": safe_limit,
         "totalCount": len(items),
@@ -1117,19 +734,17 @@ def search_media(raw_query: str, engine: str = "youtube", limit: int = 12) -> di
     return result
 
 
-def fetch_suggestions(raw_query: str, engine: str = "youtube") -> list[str]:
+def fetch_suggestions(raw_query: str) -> list[str]:
     query = re.sub(r"\s+", " ", raw_query).strip()
     if not query or len(query) > 120:
         return []
-    safe_engine = "dailymotion" if engine == "dailymotion" else "youtube"
-    key = f"{safe_engine}:{query.lower()}"
+    key = query.lower()
     now = time.time()
     with _SUGGEST_CACHE_LOCK:
         cached = _SUGGEST_CACHE.get(key)
         if cached and (now - cached[0]) < SUGGEST_CACHE_TTL_SECONDS:
             return cached[1]
 
-    # Use Google/YouTube query autocomplete for clean spell-aware query completions on both engines
     suggestions: list[str] = []
     url = (
         "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q="
@@ -1320,7 +935,7 @@ def resolve_preview_stream(
     preferred_quality: str = "240p",
     force_refresh: bool = False,
 ) -> dict[str, Any]:
-    safe_source = "dailymotion" if source == "dailymotion" else "youtube"
+    safe_source = "youtube"
     if not validate_video_id_for_source(safe_source, video_id):
         raise ValueError("Invalid video ID.")
 
@@ -1345,9 +960,10 @@ def resolve_preview_stream(
                     return cached
 
         canon_url = canonical_video_url(safe_source, video_id)
-        client_attempts: list[list[str]] = [[]]
-        if safe_source == "youtube":
-            client_attempts.append(["--extractor-args", "youtube:player_client=android,web"])
+        client_attempts: list[list[str]] = [
+            [],
+            ["--extractor-args", "youtube:player_client=android,web"],
+        ]
 
         picked: dict[str, Any] | None = None
         chosen_info: dict[str, Any] = {}
