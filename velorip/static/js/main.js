@@ -14,7 +14,6 @@ import {
   renderSettings,
 } from './downloads.js';
 import {
-  clearLiveSearchTimer,
   handleSuggestKeydown,
   hideSuggestDropdown,
   looksLikeUrlInput,
@@ -22,7 +21,6 @@ import {
   requestSuggestions,
   runInspect,
   runSearch,
-  scheduleLiveSearch,
   stopHoverPreview,
 } from './search.js';
 import {
@@ -156,7 +154,7 @@ async function init() {
 
     if (inputHint) {
       if (mode === 'search') {
-        inputHint.textContent = 'Fuzzy autocomplete + live results · YouTube';
+        inputHint.textContent = 'Suggestions while typing · Press Enter or click Search';
       } else if (mode === 'batch') {
         inputHint.textContent = 'Paste up to 50 YouTube links (one per line)';
       } else {
@@ -200,9 +198,7 @@ async function init() {
   });
 
   searchInput.addEventListener('input', () => {
-    const val = searchInput.value;
-    requestSuggestions(val);
-    scheduleLiveSearch(val);
+    requestSuggestions(searchInput.value);
   });
   searchInput.addEventListener('keydown', handleSuggestKeydown);
   searchInput.addEventListener('focus', () => {
@@ -252,7 +248,6 @@ async function init() {
 
   document.getElementById('search-clear-btn').addEventListener('click', () => {
     searchInput.value = '';
-    clearLiveSearchTimer();
     hideSuggestDropdown();
     stopHoverPreview();
     state.searchResult = null;
@@ -272,7 +267,7 @@ async function init() {
       return;
     }
     if (state.inputMode === 'search') {
-      runSearch(searchInput.value, 12);
+      runSearch(searchInput.value);
       return;
     }
     const raw = singleInput.value.trim();
@@ -281,7 +276,7 @@ async function init() {
     } else {
       searchInput.value = raw;
       setMode('search');
-      runSearch(raw, 12);
+      runSearch(raw);
     }
   });
 

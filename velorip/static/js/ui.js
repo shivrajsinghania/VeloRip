@@ -33,18 +33,77 @@ export function updateCounts() {
   if (hEl) hEl.textContent = state.history.length > 0 ? String(state.history.length) : '';
 }
 
+let _thumbObserver = null;
+function getThumbObserver() {
+  if (_thumbObserver || typeof IntersectionObserver === 'undefined') return _thumbObserver;
+  _thumbObserver = new IntersectionObserver(
+    (entries, observer) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const img = entry.target;
+        const lazySrc = img.dataset && img.dataset.src;
+        if (lazySrc) {
+          img.src = lazySrc;
+          delete img.dataset.src;
+          img.classList.remove('thumb-lazy');
+        }
+        observer.unobserve(img);
+      }
+    },
+    { rootMargin: '80px 0px' }
+  );
+  return _thumbObserver;
+}
+
 export function createThumb(src, alt, duration, sizeClass, onClick = null, titleText = '') {
+  const thumbMode = state.settings?.thumbnailMode || 'compact';
+  const trackedSrc = toTrackedThumbUrl(src);
+
   const wrap = el('div', {
     className: `thumb-wrap ${sizeClass} ${onClick ? 'thumb-clickable' : ''}`,
     title: titleText || (onClick ? 'Click to preview' : ''),
-    onClick: onClick || undefined,
   });
-  const trackedSrc = toTrackedThumbUrl(src);
-  if (trackedSrc) {
-    const img = el('img', { src: trackedSrc, alt, referrerpolicy: 'no-referrer', loading: 'lazy' });
+
+  const mountLazyImg = (targetUrl, eager = false) => {
+    const img = el('img', { alt, referrerpolicy: 'no-referrer', loading: 'lazy' });
     img.addEventListener('error', () => img.remove());
-    wrap.appendChild(img);
+    const observer = !eager ? getThumbObserver() : null;
+    if (observer) {
+      img.classList.add('thumb-lazy');
+      img.dataset.src = targetUrl;
+      wrap.prepend(img);
+      observer.observe(img);
+    } else {
+      img.src = targetUrl;
+      wrap.prepend(img);
+    }
+  };
+
+  if (trackedSrc && thumbMode === 'off') {
+    const placeholder = el('div', {
+      className: 'thumb-placeholder mono',
+      title: 'Data Saver: Click to load thumbnail',
+      text: 'IMG',
+    });
+    wrap.appendChild(placeholder);
+    wrap.addEventListener('click', (e) => {
+      if (placeholder.isConnected) {
+        e.stopPropagation();
+        placeholder.remove();
+        mountLazyImg(trackedSrc, true);
+      } else if (onClick) {
+        onClick(e);
+      }
+    });
+  } else {
+    if (trackedSrc) {
+      mountLazyImg(trackedSrc, false);
+    }
+    if (onClick) {
+      wrap.addEventListener('click', onClick);
+    }
   }
+
   if (duration && duration > 0) {
     wrap.appendChild(el('span', { className: 'thumb-dur mono', text: formatDuration(duration) }));
   }

@@ -11,6 +11,7 @@ from typing import Any
 
 from .config import (
     ALLOWED_PREVIEW_QUALITIES,
+    ALLOWED_THUMBNAIL_MODES,
     DB_PATH,
     DEFAULT_SETTINGS,
     LEGACY_USAGE_FILE,
@@ -230,6 +231,13 @@ def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
         clean["previewQuality"] = patch["previewQuality"]
     if "autoPreviewOnHover" in patch and isinstance(patch["autoPreviewOnHover"], bool):
         clean["autoPreviewOnHover"] = patch["autoPreviewOnHover"]
+    if "thumbnailMode" in patch and patch["thumbnailMode"] in ALLOWED_THUMBNAIL_MODES:
+        clean["thumbnailMode"] = patch["thumbnailMode"]
+    if "searchPageSize" in patch:
+        try:
+            clean["searchPageSize"] = max(4, min(24, int(patch["searchPageSize"])))
+        except (TypeError, ValueError):
+            pass
     if "defaultPresetId" in patch and isinstance(patch["defaultPresetId"], str) and len(patch["defaultPresetId"]) <= 32:
         clean["defaultPresetId"] = patch["defaultPresetId"]
     if "maxConcurrent" in patch:

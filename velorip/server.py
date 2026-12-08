@@ -570,8 +570,12 @@ class VeloRipHandler(BaseHTTPRequestHandler):
                 if not isinstance(raw_query, str) or not raw_query.strip():
                     self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Enter something to search."})
                     return
-                limit = safe_int(body.get("limit"), 12) or 12
-                result = search_media(raw_query, limit=limit)
+                settings = get_settings()
+                default_limit = safe_int(settings.get("searchPageSize"), 6) or 6
+                limit = safe_int(body.get("limit"), default_limit) or default_limit
+                offset = max(0, safe_int(body.get("offset"), 0))
+                compact_thumbs = settings.get("thumbnailMode", "compact") != "normal"
+                result = search_media(raw_query, limit=limit, offset=offset, compact_thumbs=compact_thumbs)
                 self.send_json(HTTPStatus.OK, result)
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
                 self.close_connection = True

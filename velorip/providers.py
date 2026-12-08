@@ -296,9 +296,10 @@ def extract_urls(text: str) -> list[str]:
     return result
 
 
-def build_thumbnail_url(video_id: str, source: str = "youtube") -> str:
+def build_thumbnail_url(video_id: str, source: str = "youtube", compact: bool = False) -> str:
     if source == "youtube" and YOUTUBE_VIDEO_ID_RE.match(video_id):
-        return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+        variant = "mqdefault.jpg" if compact else "hqdefault.jpg"
+        return f"https://i.ytimg.com/vi/{video_id}/{variant}"
     return ""
 
 
@@ -666,72 +667,89 @@ def inspect_input(raw_input: str, prefer_playlist: bool = False) -> dict[str, An
     }
 
 
-def search_media(raw_query: str, limit: int = 12) -> dict[str, Any]:
+def search_media(
+    raw_query: str,
+    limit: int = 6,
+    offset: int = 0,
+    compact_thumbs: bool = True,
+) -> dict[str, Any]:
     query = re.sub(r"\s+", " ", raw_query).strip()
     if not query:
         raise ValueError("Enter a search query.")
     if len(query) > 200:
         raise ValueError("Search query is too long (max 200 characters).")
 
-    safe_limit = max(1, min(MAX_SEARCH_RESULTS, limit))
-    cache_key = f"youtube:{safe_limit}:{query.lower()}"
+    safe_limit = max(1, min(24, limit))
+    safe_offset = max(0, min(MAX_SEARCH_RESULTS - 1, offset))
+    target_count = min(MAX_SEARCH_RESULTS, safe_offset + safe_limit)
+    cache_key = f"youtube:{'mq' if compact_thumbs else 'hq'}:{query.lower()}"
 
     now = time.time()
+    all_items: list[dict[str, Any]] | None = None
     with _SEARCH_CACHE_LOCK:
         cached = _SEARCH_CACHE.get(cache_key)
         if cached and (now - cached[0]) < INSPECT_CACHE_TTL_SECONDS:
-            return cached[1]
+            cached_items = cached[1].get("items") or []
+            if len(cached_items) >= target_count or cached[1].get("exhausted"):
+                all_items = cached_items
 
-    items: list[dict[str, Any]] = []
-    info = run_yt_dlp_json(
-        ["--flat-playlist", "--dump-single-json", "--no-warnings", f"ytsearch{safe_limit}:{query}"],
-        timeout=45,
-        usage_category="search",
-    )
-    seen_ids: set[str] = set()
-    for entry in info.get("entries") or []:
-        if not isinstance(entry, dict):
-            continue
-        vid = str(entry.get("id") or "").strip()
-        title = str(entry.get("title") or "").strip()
-        if not YOUTUBE_VIDEO_ID_RE.match(vid) or vid in seen_ids:
-            continue
-        if title in {"[Private video]", "[Deleted video]"}:
-            continue
-        seen_ids.add(vid)
-        dur = safe_int(entry.get("duration"), 0)
-        thumbs = entry.get("thumbnails") or []
-        thumb = ""
-        if isinstance(thumbs, list) and thumbs:
-            last_thumb = thumbs[-1]
-            if isinstance(last_thumb, dict):
-                thumb = str(last_thumb.get("url") or "")
-        items.append({
-            "source": "youtube",
-            "videoId": vid,
-            "url": canonical_video_url("youtube", vid),
-            "title": title or "Untitled Video",
-            "channel": entry.get("channel") or entry.get("uploader") or "YouTube",
-            "duration": dur,
-            "viewCount": entry.get("view_count"),
-            "thumbnail": thumb or build_thumbnail_url(vid, "youtube"),
-            "thumbnailOriginal": build_original_thumbnail_url(vid, "youtube"),
-        })
+    if all_items is None:
+        all_items = []
+        info = run_yt_dlp_json(
+            ["--flat-playlist", "--dump-single-json", "--no-warnings", f"ytsearch{target_count}:{query}"],
+            timeout=45,
+            usage_category="search",
+        )
+        seen_ids: set[str] = set()
+        for entry in info.get("entries") or []:
+            if not isinstance(entry, dict):
+                continue
+            vid = str(entry.get("id") or "").strip()
+            title = str(entry.get("title") or "").strip()
+            if not YOUTUBE_VIDEO_ID_RE.match(vid) or vid in seen_ids:
+                continue
+            if title in {"[Private video]", "[Deleted video]"}:
+                continue
+            seen_ids.add(vid)
+            dur = safe_int(entry.get("duration"), 0)
+            thumb = build_thumbnail_url(vid, "youtube", compact=compact_thumbs)
+            if not thumb:
+                thumbs = entry.get("thumbnails") or []
+                if isinstance(thumbs, list) and thumbs:
+                    last_thumb = thumbs[-1]
+                    if isinstance(last_thumb, dict):
+                        thumb = str(last_thumb.get("url") or "")
+            all_items.append({
+                "source": "youtube",
+                "videoId": vid,
+                "url": canonical_video_url("youtube", vid),
+                "title": title or "Untitled Video",
+                "channel": entry.get("channel") or entry.get("uploader") or "YouTube",
+                "duration": dur,
+                "viewCount": entry.get("view_count"),
+                "thumbnail": thumb,
+                "thumbnailOriginal": build_original_thumbnail_url(vid, "youtube"),
+            })
 
-    result = {
+        exhausted = len(all_items) < target_count or target_count >= MAX_SEARCH_RESULTS
+        with _SEARCH_CACHE_LOCK:
+            if len(_SEARCH_CACHE) >= 80:
+                oldest = min(_SEARCH_CACHE.keys(), key=lambda k: _SEARCH_CACHE[k][0])
+                _SEARCH_CACHE.pop(oldest, None)
+            _SEARCH_CACHE[cache_key] = (time.time(), {"items": all_items, "exhausted": exhausted})
+
+    page_items = all_items[safe_offset : safe_offset + safe_limit]
+    has_more = (safe_offset + len(page_items)) < MAX_SEARCH_RESULTS and len(all_items) >= target_count
+    return {
         "kind": "search",
         "engine": "youtube",
         "query": query,
+        "offset": safe_offset,
         "limit": safe_limit,
-        "totalCount": len(items),
-        "items": items,
+        "totalCount": len(page_items),
+        "hasMore": has_more,
+        "items": page_items,
     }
-    with _SEARCH_CACHE_LOCK:
-        if len(_SEARCH_CACHE) >= 80:
-            oldest = min(_SEARCH_CACHE.keys(), key=lambda k: _SEARCH_CACHE[k][0])
-            _SEARCH_CACHE.pop(oldest, None)
-        _SEARCH_CACHE[cache_key] = (time.time(), result)
-    return result
 
 
 def fetch_suggestions(raw_query: str) -> list[str]:

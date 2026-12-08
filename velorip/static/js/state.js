@@ -29,6 +29,8 @@ const IDB_STORE = 'kv';
 export const DEFAULT_SETTINGS = {
   previewQuality: '240p',
   autoPreviewOnHover: false,
+  thumbnailMode: 'compact',
+  searchPageSize: 6,
   defaultPresetId: localStorage.getItem(PRESET_KEY) || 'mp4-1080p',
   maxConcurrent: Number(localStorage.getItem(CONCURRENCY_KEY)) || 3,
   theme: localStorage.getItem(THEME_KEY) || 'dark',
@@ -55,6 +57,7 @@ export const state = {
   singleCategory: 'video',
   stagedItems: [],
   stagingFilter: '',
+  stagingVisibleCount: 15,
   bulkPresetId: localStorage.getItem(PRESET_KEY) || 'mp4-1080p',
   jobs: [],
   history: Array.isArray(loadJsonLS(HISTORY_KEY, [])) ? loadJsonLS(HISTORY_KEY, []) : [],

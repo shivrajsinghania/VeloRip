@@ -51,6 +51,7 @@ ALLOWED_FORMATS = {"mp4", "mp3", "m4a"}
 ALLOWED_VIDEO_QUALITIES = {"2160p", "1440p", "1080p", "720p", "480p", "360p", "240p", "best"}
 ALLOWED_AUDIO_QUALITIES = {"320k", "192k", "128k"}
 ALLOWED_PREVIEW_QUALITIES = {"144p", "240p", "360p", "480p"}
+ALLOWED_THUMBNAIL_MODES = {"normal", "compact", "off"}
 
 MAX_ACTIVE_JOBS = 12
 JOB_TTL_SECONDS = 20 * 60
@@ -58,6 +59,7 @@ PREVIEW_CACHE_TTL_SECONDS = 10 * 60
 SUGGEST_CACHE_TTL_SECONDS = 60
 INSPECT_CACHE_TTL_SECONDS = 5 * 60
 MAX_SEARCH_RESULTS = 48
+DEFAULT_SEARCH_PAGE_SIZE = 6
 THUMB_CACHE_MAX = 250
 
 USAGE_CATEGORIES = ("download", "preview", "search", "navigation")
@@ -65,6 +67,8 @@ USAGE_CATEGORIES = ("download", "preview", "search", "navigation")
 DEFAULT_SETTINGS: dict[str, object] = {
     "previewQuality": "240p",
     "autoPreviewOnHover": False,
+    "thumbnailMode": "compact",
+    "searchPageSize": DEFAULT_SEARCH_PAGE_SIZE,
     "defaultPresetId": "mp4-1080p",
     "maxConcurrent": 3,
     "theme": "dark",

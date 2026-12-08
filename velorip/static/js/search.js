@@ -1,6 +1,6 @@
 'use strict';
 
-import { readJsonResponse, refreshUsage } from './api.js';
+import { readJsonResponse, refreshUsage, saveSettingsServer } from './api.js';
 import {
   PRESETS,
   actions,
@@ -9,6 +9,7 @@ import {
   formatDuration,
   formatExactSize,
   formatViews,
+  persistSettingsLocal,
   saveSearchQuery,
   state,
 } from './state.js';
@@ -16,8 +17,10 @@ import { createThumb, notify, openThumbnailPreview, openWatchPreview } from './u
 
 let activeHoverPreview = null;
 let suggestTimer = null;
-let liveSearchTimer = null;
-let lastAutoSearchedKey = '';
+
+const suggestCache = new Map();
+const searchCache = new Map();
+const SEARCH_CLIENT_CACHE_TTL_MS = 5 * 60 * 1000;
 
 export function looksLikeUrlInput(text) {
   const trimmed = text.trim();
@@ -259,10 +262,6 @@ export function hideSuggestDropdown() {
 
 function selectSuggestion(text) {
   hideSuggestDropdown();
-  if (liveSearchTimer) {
-    clearTimeout(liveSearchTimer);
-    liveSearchTimer = null;
-  }
   const searchInput = document.getElementById('search-query-input');
   const singleInput = document.getElementById('single-url-input');
   if (searchInput) searchInput.value = text;
@@ -270,7 +269,7 @@ function selectSuggestion(text) {
     singleInput.value = text;
     document.getElementById('mode-search-btn').click();
   }
-  runSearch(text, 12);
+  runSearch(text);
 }
 
 function renderSuggestDropdown(query, items) {
@@ -333,6 +332,33 @@ export function handleSuggestKeydown(e) {
   }
 }
 
+function mergeSuggestions(query, remoteList) {
+  const merged = [];
+  const seen = new Set();
+
+  for (const local of getLocalFuzzySuggestions(query)) {
+    const k = local.text.toLowerCase();
+    if (!seen.has(k)) {
+      seen.add(k);
+      merged.push(local);
+    }
+  }
+  for (const s of remoteList) {
+    const k = String(s).toLowerCase();
+    if (!seen.has(k)) {
+      seen.add(k);
+      merged.push({ text: String(s), source: 'YouTube' });
+    }
+  }
+
+  merged.sort((a, b) => {
+    const sa = fuzzyScore(query, a.text) + (a.source === 'YouTube' ? 50 : 0);
+    const sb = fuzzyScore(query, b.text) + (b.source === 'YouTube' ? 50 : 0);
+    return sb - sa;
+  });
+  return merged.slice(0, 10);
+}
+
 export function requestSuggestions(rawQuery) {
   if (suggestTimer) clearTimeout(suggestTimer);
   const query = rawQuery.trim();
@@ -345,6 +371,19 @@ export function requestSuggestions(rawQuery) {
   const localImmediate = getLocalFuzzySuggestions(query);
   if (localImmediate.length > 0) {
     renderSuggestDropdown(query, localImmediate);
+  }
+
+  // Only hit remote suggest API for 3+ chars; 2 chars stays 0-byte local fuzzy.
+  if (query.length < 3) {
+    if (state.suggestController) state.suggestController.abort();
+    if (localImmediate.length === 0) hideSuggestDropdown();
+    return;
+  }
+
+  const cacheKey = query.toLowerCase();
+  if (suggestCache.has(cacheKey)) {
+    renderSuggestDropdown(query, mergeSuggestions(query, suggestCache.get(cacheKey)));
+    return;
   }
 
   suggestTimer = setTimeout(async () => {
@@ -361,31 +400,13 @@ export function requestSuggestions(rawQuery) {
       if (state.suggestController !== controller) return;
 
       const remoteList = Array.isArray(data.suggestions) ? data.suggestions : [];
-      const merged = [];
-      const seen = new Set();
-
-      for (const local of getLocalFuzzySuggestions(query)) {
-        const k = local.text.toLowerCase();
-        if (!seen.has(k)) {
-          seen.add(k);
-          merged.push(local);
-        }
+      if (suggestCache.size >= 80) {
+        const firstKey = suggestCache.keys().next().value;
+        suggestCache.delete(firstKey);
       }
-      for (const s of remoteList) {
-        const k = String(s).toLowerCase();
-        if (!seen.has(k)) {
-          seen.add(k);
-          merged.push({ text: String(s), source: 'YouTube' });
-        }
-      }
+      suggestCache.set(cacheKey, remoteList);
 
-      merged.sort((a, b) => {
-        const sa = fuzzyScore(query, a.text) + (a.source === 'YouTube' ? 50 : 0);
-        const sb = fuzzyScore(query, b.text) + (b.source === 'YouTube' ? 50 : 0);
-        return sb - sa;
-      });
-
-      renderSuggestDropdown(query, merged.slice(0, 10));
+      renderSuggestDropdown(query, mergeSuggestions(query, remoteList));
       refreshUsage();
     } catch (err) {
       if (err && err.name === 'AbortError') return;
@@ -394,41 +415,16 @@ export function requestSuggestions(rawQuery) {
         state.suggestController = null;
       }
     }
-  }, 160);
+  }, 300);
 }
 
-export function scheduleLiveSearch(rawQuery) {
-  if (liveSearchTimer) {
-    clearTimeout(liveSearchTimer);
-    liveSearchTimer = null;
-  }
-  const clean = rawQuery.trim();
-  const key = `youtube:${clean}`;
-  if (clean.length >= 2 && key !== lastAutoSearchedKey) {
-    liveSearchTimer = setTimeout(() => {
-      const searchInput = document.getElementById('search-query-input');
-      if (state.inputMode === 'search' && searchInput && searchInput.value.trim() === clean) {
-        runSearch(clean, 12, { fromLive: true, keepSuggest: true });
-      }
-    }, 650);
-  }
-}
+export async function runSearch(rawQuery, opts = {}) {
+  const append = Boolean(opts.append);
+  const pageSize = Math.max(4, Number(opts.limit || state.settings.searchPageSize || 6));
+  const offset = append && state.searchResult ? (state.searchResult.items?.length || 0) : 0;
 
-export function clearLiveSearchTimer() {
-  if (liveSearchTimer) {
-    clearTimeout(liveSearchTimer);
-    liveSearchTimer = null;
-  }
-  lastAutoSearchedKey = '';
-}
-
-export async function runSearch(rawQuery, limit = 12, opts = {}) {
   stopHoverPreview();
-  if (!opts.keepSuggest) hideSuggestDropdown();
-  if (liveSearchTimer) {
-    clearTimeout(liveSearchTimer);
-    liveSearchTimer = null;
-  }
+  hideSuggestDropdown();
 
   const errEl = document.getElementById('inspect-error');
   const loadingEl = document.getElementById('inspect-loading');
@@ -443,29 +439,55 @@ export async function runSearch(rawQuery, limit = 12, opts = {}) {
     return;
   }
 
-  lastAutoSearchedKey = `youtube:${trimmed}`;
-  if (!opts.fromLive) saveSearchQuery(trimmed);
+  if (!append) saveSearchQuery(trimmed);
+
+  const thumbMode = state.settings.thumbnailMode || 'compact';
+  const clientCacheKey = `${thumbMode}:${offset}:${pageSize}:${trimmed.toLowerCase()}`;
+  const cachedEntry = searchCache.get(clientCacheKey);
+  if (cachedEntry && (Date.now() - cachedEntry.ts) < SEARCH_CLIENT_CACHE_TTL_MS) {
+    const data = cachedEntry.data;
+    state.inspection = null;
+    if (append && state.searchResult && state.searchResult.query === data.query) {
+      appendSearchRows(data);
+    } else {
+      state.searchResult = { ...data, items: [...(data.items || [])] };
+      renderInspectResult();
+    }
+    return;
+  }
 
   if (state.inspectController) state.inspectController.abort();
   if (state.searchController) state.searchController.abort();
   const controller = new AbortController();
   state.searchController = controller;
 
-  if (loadingTextEl) loadingTextEl.textContent = `Searching YouTube for "${trimmed}"...`;
-  loadingEl.classList.remove('hidden');
+  if (!append) {
+    if (loadingTextEl) loadingTextEl.textContent = `Searching YouTube for "${trimmed}"...`;
+    loadingEl.classList.remove('hidden');
+  }
   try {
     const res = await fetch('/api/search', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: trimmed, limit }),
+      body: JSON.stringify({ query: trimmed, limit: pageSize, offset }),
       signal: controller.signal,
     });
     const data = await readJsonResponse(res);
     if (!res.ok) throw new Error(data.error || 'Could not search YouTube.');
 
+    if (searchCache.size >= 30) {
+      const firstKey = searchCache.keys().next().value;
+      searchCache.delete(firstKey);
+    }
+    searchCache.set(clientCacheKey, { ts: Date.now(), data });
+
     state.inspection = null;
-    state.searchResult = data;
-    renderInspectResult();
+    if (append && state.searchResult && state.searchResult.query === data.query) {
+      appendSearchRows(data);
+    } else {
+      state.searchResult = { ...data, items: [...(data.items || [])] };
+      renderInspectResult();
+    }
     refreshUsage();
   } catch (err) {
     if (err && err.name === 'AbortError') return;
@@ -514,6 +536,7 @@ export async function runInspect(rawText, preferPlaylist = false) {
 
     state.inspection = data;
     state.stagingFilter = '';
+    state.stagingVisibleCount = 15;
     const defPreset = PRESETS.find((p) => p.id === state.defaultPresetId) || PRESETS[2];
 
     if (data.kind === 'playlist' || data.kind === 'batch' || data.items.length > 1) {
@@ -542,36 +565,200 @@ export async function runInspect(rawText, preferPlaylist = false) {
   }
 }
 
+function buildSearchRow(video, defPreset) {
+  let selectedFormat = defPreset.format;
+  let selectedQuality = defPreset.quality;
+
+  const thumbWrap = createThumb(
+    video.thumbnail,
+    video.title,
+    video.duration,
+    'thumb-md',
+    () => openWatchPreview(video),
+    'Click to watch with audio & fullscreen'
+  );
+
+  const rowSelect = el('select', {
+    className: 'select-input',
+    onChange: (e) => {
+      const preset = PRESETS.find((p) => p.id === e.target.value);
+      if (preset) {
+        selectedFormat = preset.format;
+        selectedQuality = preset.quality;
+      }
+    },
+  });
+  const currentId = `${selectedFormat}-${selectedQuality}`;
+  for (const p of PRESETS) {
+    rowSelect.appendChild(el('option', { value: p.id, text: p.label, selected: p.id === currentId }));
+  }
+
+  const viewText = formatViews(video.viewCount);
+  const metaParts = [video.channel];
+  if (viewText) metaParts.push(viewText);
+  if (video.duration > 0) metaParts.push(formatDuration(video.duration));
+
+  return el(
+    'div',
+    {
+      className: 'row-item search-item',
+      onMouseenter: () => startHoverPreview(video, thumbWrap),
+      onMouseleave: () => stopHoverPreview(thumbWrap),
+    },
+    [
+      el('div', { className: 'row-left' }, [
+        thumbWrap,
+        el('div', { className: 'row-text' }, [
+          el('div', {
+            className: 'row-title search-title-link',
+            title: video.title,
+            onClick: () => runInspect(video.url, false),
+          }, [
+            el('span', {
+              className: 'source-tag youtube mono',
+              text: 'YT',
+            }),
+            document.createTextNode(video.title),
+          ]),
+          el('div', {
+            className: 'muted-note mono',
+            style: 'margin-top: 4px;',
+            text: metaParts.join(' · '),
+          }),
+        ]),
+      ]),
+      el('div', { className: 'row-actions' }, [
+        rowSelect,
+        el('button', {
+          type: 'button',
+          className: 'btn-outline btn-sm',
+          text: 'Watch',
+          title: 'Watch and hear preview with fullscreen',
+          onClick: () => openWatchPreview(video),
+        }),
+        el('button', {
+          type: 'button',
+          className: 'btn-outline btn-sm',
+          text: 'Inspect',
+          onClick: () => runInspect(video.url, false),
+        }),
+        el('button', {
+          type: 'button',
+          className: 'btn-outline btn-sm',
+          text: 'Queue',
+          onClick: () => {
+            actions.enqueueItems([{ ...video, format: selectedFormat, quality: selectedQuality }], false);
+            notify('Added to queue', video.title);
+          },
+        }),
+        el('button', {
+          type: 'button',
+          className: 'btn-primary btn-sm',
+          text: 'Download',
+          onClick: () => actions.enqueueItems([{ ...video, format: selectedFormat, quality: selectedQuality }], true),
+        }),
+      ]),
+    ]
+  );
+}
+
+function appendSearchRows(pageData) {
+  if (!state.searchResult) return;
+  const newItems = Array.isArray(pageData.items) ? pageData.items : [];
+  const existingIds = new Set((state.searchResult.items || []).map((v) => v.videoId));
+  const uniqueNew = newItems.filter((v) => !existingIds.has(v.videoId));
+
+  state.searchResult.items = [...(state.searchResult.items || []), ...uniqueNew];
+  state.searchResult.hasMore = Boolean(pageData.hasMore);
+
+  const list = document.getElementById('search-results-list');
+  const countEl = document.getElementById('search-results-meta');
+  const footerEl = document.getElementById('search-results-footer');
+  const loadMoreBtn = document.getElementById('search-load-more-btn');
+  const footerCountEl = document.getElementById('search-footer-count');
+
+  if (!list) {
+    renderInspectResult();
+    return;
+  }
+
+  const defPreset = PRESETS.find((p) => p.id === state.defaultPresetId) || PRESETS[2];
+  for (const video of uniqueNew) {
+    list.appendChild(buildSearchRow(video, defPreset));
+  }
+
+  const total = state.searchResult.items.length;
+  const thumbMode = state.settings.thumbnailMode || 'compact';
+  const thumbLabel = thumbMode === 'off' ? 'Text-Only (0 B thumbs)' : thumbMode === 'compact' ? 'Compact thumbs' : 'HD thumbs';
+  const hoverStatus = state.settings.autoPreviewOnHover
+    ? `Hover: ${state.settings.previewQuality || '240p'}`
+    : 'Hover off';
+
+  if (countEl) {
+    countEl.textContent = `${total} result${total === 1 ? '' : 's'} · ${thumbLabel} · ${hoverStatus}`;
+  }
+  if (footerCountEl) {
+    footerCountEl.textContent = `Showing ${total} results`;
+  }
+  if (loadMoreBtn) {
+    loadMoreBtn.disabled = false;
+    loadMoreBtn.textContent = `Load ${state.settings.searchPageSize || 6} More`;
+  }
+  if (footerEl && !state.searchResult.hasMore) {
+    footerEl.remove();
+  }
+}
+
 function renderSearchResults(root) {
   const res = state.searchResult;
   if (!res) return;
 
   const panel = el('div', { className: 'panel-flush' });
   const items = Array.isArray(res.items) ? res.items : [];
+  const thumbMode = state.settings.thumbnailMode || 'compact';
+  const thumbLabel = thumbMode === 'off' ? 'Text-Only (0 B thumbs)' : thumbMode === 'compact' ? 'Compact thumbs' : 'HD thumbs';
+  const thumbBtnText = thumbMode === 'off' ? 'Thumbs: Off' : thumbMode === 'compact' ? 'Thumbs: Compact' : 'Thumbs: HD';
   const hoverStatus = state.settings.autoPreviewOnHover
-    ? `Hover preview: ${state.settings.previewQuality || '240p'}`
-    : 'Data Saver: Hover preview off';
+    ? `Hover: ${state.settings.previewQuality || '240p'}`
+    : 'Hover off';
 
   panel.appendChild(
     el('div', { className: 'toolbar' }, [
       el('div', {}, [
         el('h3', { className: 'panel-title', text: `YouTube Search: ${res.query}` }),
         el('div', {
+          id: 'search-results-meta',
           className: 'muted-note mono',
-          text: `${items.length} result${items.length === 1 ? '' : 's'} · ${hoverStatus} · Click Watch for audio + fullscreen`,
+          text: `${items.length} result${items.length === 1 ? '' : 's'} · ${thumbLabel} · ${hoverStatus}`,
         }),
       ]),
       el('div', { className: 'toolbar-group' }, [
         el('button', {
           type: 'button',
           className: 'btn-outline btn-sm',
-          text: 'Preview Settings',
+          text: thumbBtnText,
+          title: 'Cycle thumbnail data saver: Compact (320p) → Off (0 B) → HD (480p)',
+          onClick: async () => {
+            const order = ['compact', 'off', 'normal'];
+            const next = order[(order.indexOf(thumbMode) + 1) % order.length];
+            state.settings.thumbnailMode = next;
+            persistSettingsLocal();
+            await saveSettingsServer({ thumbnailMode: next });
+            renderInspectResult();
+            const label = next === 'off' ? 'Off (Text-Only · 0 B)' : next === 'compact' ? 'Compact 320p (Data Saver)' : 'Standard 480p';
+            notify('Thumbnail mode', label);
+          },
+        }),
+        el('button', {
+          type: 'button',
+          className: 'btn-outline btn-sm',
+          text: 'Settings',
           onClick: () => actions.switchTab('settings'),
         }),
         el('button', {
           type: 'button',
           className: 'btn-outline btn-sm',
-          text: 'Clear Results',
+          text: 'Clear',
           onClick: () => {
             stopHoverPreview();
             state.searchResult = null;
@@ -594,117 +781,31 @@ function renderSearchResults(root) {
   }
 
   const defPreset = PRESETS.find((p) => p.id === state.defaultPresetId) || PRESETS[2];
-  const list = el('div', { className: 'row-list' });
+  const list = el('div', { id: 'search-results-list', className: 'row-list' });
 
   for (const video of items) {
-    let selectedFormat = defPreset.format;
-    let selectedQuality = defPreset.quality;
-
-    const thumbWrap = createThumb(
-      video.thumbnail,
-      video.title,
-      video.duration,
-      'thumb-md',
-      () => openWatchPreview(video),
-      'Click to watch with audio & fullscreen'
-    );
-
-    const rowSelect = el('select', {
-      className: 'select-input',
-      onChange: (e) => {
-        const preset = PRESETS.find((p) => p.id === e.target.value);
-        if (preset) {
-          selectedFormat = preset.format;
-          selectedQuality = preset.quality;
-        }
-      },
-    });
-    const currentId = `${selectedFormat}-${selectedQuality}`;
-    for (const p of PRESETS) {
-      rowSelect.appendChild(el('option', { value: p.id, text: p.label, selected: p.id === currentId }));
-    }
-
-    const viewText = formatViews(video.viewCount);
-    const metaParts = [video.channel];
-    if (viewText) metaParts.push(viewText);
-    if (video.duration > 0) metaParts.push(formatDuration(video.duration));
-
-    const itemEl = el(
-      'div',
-      {
-        className: 'row-item search-item',
-        onMouseenter: () => startHoverPreview(video, thumbWrap),
-        onMouseleave: () => stopHoverPreview(thumbWrap),
-      },
-      [
-        el('div', { className: 'row-left' }, [
-          thumbWrap,
-          el('div', { className: 'row-text' }, [
-            el('div', {
-              className: 'row-title search-title-link',
-              title: video.title,
-              onClick: () => runInspect(video.url, false),
-            }, [
-              el('span', {
-                className: 'source-tag youtube mono',
-                text: 'YT',
-              }),
-              document.createTextNode(video.title),
-            ]),
-            el('div', {
-              className: 'muted-note mono',
-              style: 'margin-top: 4px;',
-              text: metaParts.join(' · '),
-            }),
-          ]),
-        ]),
-        el('div', { className: 'row-actions' }, [
-          rowSelect,
-          el('button', {
-            type: 'button',
-            className: 'btn-outline btn-sm',
-            text: 'Watch',
-            title: 'Watch and hear preview with fullscreen',
-            onClick: () => openWatchPreview(video),
-          }),
-          el('button', {
-            type: 'button',
-            className: 'btn-outline btn-sm',
-            text: 'Inspect',
-            onClick: () => runInspect(video.url, false),
-          }),
-          el('button', {
-            type: 'button',
-            className: 'btn-outline btn-sm',
-            text: 'Queue',
-            onClick: () => {
-              actions.enqueueItems([{ ...video, format: selectedFormat, quality: selectedQuality }], false);
-              notify('Added to queue', video.title);
-            },
-          }),
-          el('button', {
-            type: 'button',
-            className: 'btn-primary btn-sm',
-            text: 'Download',
-            onClick: () => actions.enqueueItems([{ ...video, format: selectedFormat, quality: selectedQuality }], true),
-          }),
-        ]),
-      ]
-    );
-    list.appendChild(itemEl);
+    list.appendChild(buildSearchRow(video, defPreset));
   }
   panel.appendChild(list);
 
-  if (items.length >= res.limit && res.limit < 48) {
+  if (res.hasMore) {
+    const pageSize = Number(state.settings.searchPageSize || 6);
+    const loadMoreBtn = el('button', {
+      id: 'search-load-more-btn',
+      type: 'button',
+      className: 'btn-outline btn-sm',
+      text: `Load ${pageSize} More`,
+      onClick: (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = 'Loading...';
+        runSearch(res.query, { append: true });
+      },
+    });
     panel.appendChild(
-      el('div', { className: 'search-footer' }, [
-        el('span', { className: 'muted-note mono', text: `Showing ${items.length} results` }),
-        el('button', {
-          type: 'button',
-          className: 'btn-outline btn-sm',
-          text: 'Load More Results',
-          onClick: () => runSearch(res.query, Math.min(48, res.limit + 12)),
-        }),
+      el('div', { id: 'search-results-footer', className: 'search-footer' }, [
+        el('span', { id: 'search-footer-count', className: 'muted-note mono', text: `Showing ${items.length} results` }),
+        loadMoreBtn,
       ])
     );
   }
@@ -953,10 +1054,17 @@ export function renderInspectResult() {
 
   const list = el('div', { className: 'row-list' });
   const q = state.stagingFilter.trim().toLowerCase();
+  const filteredEntries = [];
   state.stagedItems.forEach((item, index) => {
-    if (q && !item.video.title.toLowerCase().includes(q) && !item.video.channel.toLowerCase().includes(q)) {
-      return;
+    if (!q || item.video.title.toLowerCase().includes(q) || item.video.channel.toLowerCase().includes(q)) {
+      filteredEntries.push({ item, index });
     }
+  });
+
+  const visibleLimit = Math.max(15, state.stagingVisibleCount || 15);
+  const visibleEntries = filteredEntries.slice(0, visibleLimit);
+
+  visibleEntries.forEach(({ item, index }) => {
     const cb = el('input', {
       type: 'checkbox',
       checked: item.selected,
@@ -1011,5 +1119,27 @@ export function renderInspectResult() {
     );
   });
   panel.appendChild(list);
+
+  if (filteredEntries.length > visibleEntries.length) {
+    const remaining = filteredEntries.length - visibleEntries.length;
+    panel.appendChild(
+      el('div', { className: 'search-footer' }, [
+        el('span', {
+          className: 'muted-note mono',
+          text: `Showing ${visibleEntries.length} of ${filteredEntries.length} tracks`,
+        }),
+        el('button', {
+          type: 'button',
+          className: 'btn-outline btn-sm',
+          text: `Show ${Math.min(15, remaining)} More`,
+          onClick: () => {
+            state.stagingVisibleCount = visibleLimit + 15;
+            renderInspectResult();
+          },
+        }),
+      ])
+    );
+  }
+
   root.appendChild(panel);
 }

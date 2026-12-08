@@ -652,6 +652,46 @@ export function renderSettings() {
     },
   });
 
+  const thumbModeSelect = el('select', {
+    className: 'select-input',
+    onChange: async (e) => {
+      state.settings.thumbnailMode = e.target.value;
+      persistSettingsLocal();
+      await saveSettingsServer({ thumbnailMode: e.target.value });
+      if (state.searchResult || state.inspection) actions.renderInspectResult();
+      notify('Thumbnail mode updated', e.target.options[e.target.selectedIndex].text);
+    },
+  });
+  for (const [val, label] of [
+    ['compact', 'Compact 320p (Data Saver)'],
+    ['off', 'Off · Text-Only (0 B)'],
+    ['normal', 'Standard 480p'],
+  ]) {
+    thumbModeSelect.appendChild(
+      el('option', { value: val, text: label, selected: (state.settings.thumbnailMode || 'compact') === val })
+    );
+  }
+
+  const pageSizeSelect = el('select', {
+    className: 'select-input mono',
+    onChange: async (e) => {
+      const size = Number(e.target.value) || 6;
+      state.settings.searchPageSize = size;
+      persistSettingsLocal();
+      await saveSettingsServer({ searchPageSize: size });
+      notify('Search batch size updated', `${size} results per load`);
+    },
+  });
+  for (const [val, label] of [
+    [6, '6 results (Data Saver)'],
+    [10, '10 results (Balanced)'],
+    [15, '15 results (More)'],
+  ]) {
+    pageSizeSelect.appendChild(
+      el('option', { value: val, text: label, selected: Number(state.settings.searchPageSize || 6) === val })
+    );
+  }
+
   const presetSelect = el('select', {
     className: 'select-input',
     onChange: async (e) => {
@@ -707,6 +747,20 @@ export function renderSettings() {
           hoverCheckbox,
           el('span', { text: 'Enable hover preview' }),
         ]),
+      ]),
+      el('div', { className: 'setting-row' }, [
+        el('div', { className: 'setting-info' }, [
+          el('div', { className: 'setting-title', text: 'Thumbnail Data Saver' }),
+          el('div', { className: 'setting-desc', text: 'Compact 320p uses ~3x less data than Standard. Text-Only (0 B) skips thumbnails until clicked.' }),
+        ]),
+        thumbModeSelect,
+      ]),
+      el('div', { className: 'setting-row' }, [
+        el('div', { className: 'setting-info' }, [
+          el('div', { className: 'setting-title', text: 'Search Batch Size' }),
+          el('div', { className: 'setting-desc', text: 'Number of results loaded per search or "Load More" click.' }),
+        ]),
+        pageSizeSelect,
       ]),
       el('div', { className: 'setting-row' }, [
         el('div', { className: 'setting-info' }, [
