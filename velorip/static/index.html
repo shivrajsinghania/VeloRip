@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VeloRip</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('velorip-theme') || localStorage.getItem('streamdock-theme');
+          if (saved === 'light') document.documentElement.classList.remove('dark');
+          else document.documentElement.classList.add('dark');
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="sidebar-brand">
+          <button type="button" class="brand-btn" data-tab="downloader">
+            <span class="brand-mark">VR</span>
+            <span>VeloRip</span>
+          </button>
+        </div>
+
+        <nav class="sidebar-nav" aria-label="Workspace">
+          <button type="button" class="nav-btn active" data-tab="downloader">
+            <span>Downloader</span>
+          </button>
+          <button type="button" class="nav-btn" data-tab="queue">
+            <span>Transfers</span>
+            <span class="nav-count mono" id="nav-queue-count"></span>
+          </button>
+          <button type="button" class="nav-btn" data-tab="history">
+            <span>History &amp; Offline</span>
+            <span class="nav-count mono" id="nav-history-count"></span>
+          </button>
+          <button type="button" class="nav-btn" data-tab="settings">
+            <span>Settings</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="engine-box" id="engine-status-box">
+            <div class="engine-row">
+              <span class="muted-note">yt-dlp</span>
+              <span class="status-pill mono" id="status-ytdlp">Checking</span>
+            </div>
+            <div class="engine-row">
+              <span class="muted-note">FFmpeg</span>
+              <span class="status-pill mono" id="status-ffmpeg">Checking</span>
+            </div>
+          </div>
+
+          <label for="default-preset" class="field-label">Default preset</label>
+          <select id="default-preset" class="select-input full-width"></select>
+        </div>
+      </aside>
+
+      <div class="main-col">
+        <header class="topbar">
+          <div class="topbar-left">
+            <span class="mobile-brand">VeloRip</span>
+            <h1 class="topbar-title" id="section-title">Downloader</h1>
+            <span class="topbar-subtitle" id="section-subtitle">YouTube &amp; Dailymotion search, preview &amp; offline library</span>
+          </div>
+
+          <div class="mobile-tabs">
+            <button type="button" class="tab-btn active" data-tab="downloader">Downloader</button>
+            <button type="button" class="tab-btn" data-tab="queue">Transfers</button>
+            <button type="button" class="tab-btn" data-tab="history">Offline</button>
+            <button type="button" class="tab-btn" data-tab="settings">Settings</button>
+          </div>
+
+          <div class="topbar-actions">
+            <button
+              type="button"
+              class="topbar-badge topbar-usage-btn mono"
+              id="data-usage-btn"
+              title="View real data usage today, older days, and breakdown"
+            >
+              Data Today: 0 B
+            </button>
+            <span class="topbar-badge mono hidden" id="topbar-ffmpeg-badge"></span>
+            <button type="button" class="btn-outline btn-sm" id="theme-toggle">Light</button>
+          </div>
+        </header>
+
+        <main class="workspace">
+          <!-- DOWNLOADER TAB -->
+          <section id="view-downloader" class="view-section">
+            <div class="panel">
+              <div class="panel-header compact-header">
+                <div class="segmented" role="tablist" aria-label="Input mode">
+                  <button type="button" class="seg-btn active" id="mode-single-btn">Single / Playlist</button>
+                  <button type="button" class="seg-btn" id="mode-search-btn">Search</button>
+                  <button type="button" class="seg-btn" id="mode-batch-btn">Batch URLs</button>
+                </div>
+                <span class="muted-note mono" id="input-hint">URL or keywords · YouTube &amp; Dailymotion supported</span>
+              </div>
+
+              <form id="inspect-form" class="inspect-form" autocomplete="off">
+                <div class="suggest-anchor">
+                  <div id="single-input-row" class="input-row">
+                    <input
+                      id="single-url-input"
+                      type="text"
+                      inputmode="text"
+                      autocomplete="off"
+                      spellcheck="false"
+                      class="text-input mono"
+                      placeholder="Paste YouTube / Dailymotion URL or type keywords to search..."
+                      aria-label="Media URL or Search Query"
+                    />
+                    <button type="button" class="btn-outline" id="paste-btn">Paste</button>
+                    <div class="engine-switch" role="group" aria-label="Search engine">
+                      <button type="button" class="engine-pill active" data-engine="youtube">YouTube</button>
+                      <button type="button" class="engine-pill" data-engine="dailymotion">Dailymotion</button>
+                    </div>
+                    <button type="submit" class="btn-primary" id="inspect-submit-btn">Inspect</button>
+                  </div>
+
+                  <div id="search-input-row" class="input-row hidden">
+                    <input
+                      id="search-query-input"
+                      type="text"
+                      inputmode="search"
+                      autocomplete="off"
+                      spellcheck="true"
+                      class="text-input"
+                      placeholder="Search YouTube or Dailymotion..."
+                      aria-label="Search media"
+                    />
+                    <button type="button" class="btn-outline" id="search-clear-btn">Clear</button>
+                    <div class="engine-switch" role="group" aria-label="Search engine">
+                      <button type="button" class="engine-pill active" data-engine="youtube">YouTube</button>
+                      <button type="button" class="engine-pill" data-engine="dailymotion">Dailymotion</button>
+                    </div>
+                    <button type="submit" class="btn-primary" id="search-submit-btn">Search</button>
+                  </div>
+
+                  <div id="suggest-dropdown" class="suggest-menu hidden" role="listbox" aria-label="Search suggestions"></div>
+                </div>
+
+                <div id="batch-input-row" class="batch-row hidden">
+                  <textarea
+                    id="batch-url-input"
+                    rows="5"
+                    spellcheck="false"
+                    class="textarea-input mono"
+                    placeholder="Paste YouTube or Dailymotion links (one per line, up to 50):&#10;https://www.youtube.com/watch?v=...&#10;https://www.dailymotion.com/video/...&#10;https://www.youtube.com/playlist?list=..."
+                    aria-label="Multiple Media URLs"
+                  ></textarea>
+                  <div class="batch-actions">
+                    <span class="muted-note mono" id="batch-count-label">0 links detected · YouTube &amp; Dailymotion supported</span>
+                    <div class="toolbar-group">
+                      <button type="button" class="btn-outline btn-sm" id="batch-clear-btn">Clear</button>
+                      <button type="submit" class="btn-primary btn-sm" id="batch-submit-btn">Inspect Batch</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="inspect-error" class="alert-error hidden" role="alert"></div>
+                <div id="ffmpeg-notice" class="alert-warn hidden"></div>
+              </form>
+            </div>
+
+            <div id="inspect-loading" class="panel loading-bar hidden">
+              <span class="spinner" aria-hidden="true"></span>
+              <span class="muted-note" id="inspect-loading-text">Querying available streams and exact sizes...</span>
+            </div>
+
+            <div id="inspect-result"></div>
+
+            <div id="downloader-guide" class="quick-strip">
+              <div class="quick-cell">
+                <span class="quick-k mono">YOUTUBE &amp; DAILYMOTION</span>
+                <span class="muted-note">Switch engines beside Search or paste any YouTube / Dailymotion URL directly.</span>
+              </div>
+              <div class="quick-cell">
+                <span class="quick-k mono">DATA SAVER PREVIEWS</span>
+                <span class="muted-note">Watch previews default to 240p with audio + fullscreen. Configure hover preview in Settings.</span>
+              </div>
+              <div class="quick-cell">
+                <span class="quick-k mono">OFFLINE LIBRARY</span>
+                <span class="muted-note">Downloaded videos and audio stay playable offline in History &amp; Offline without internet.</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- QUEUE TAB -->
+          <section id="view-queue" class="view-section hidden">
+            <div id="queue-root"></div>
+          </section>
+
+          <!-- HISTORY TAB -->
+          <section id="view-history" class="view-section hidden">
+            <div id="history-root"></div>
+          </section>
+
+          <!-- SETTINGS TAB -->
+          <section id="view-settings" class="view-section hidden">
+            <div id="settings-root"></div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <div id="preview-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="preview-title">
+      <div class="modal-dialog" id="preview-dialog">
+        <div class="modal-header">
+          <div class="row-text">
+            <h3 class="modal-title" id="preview-title">Media Preview</h3>
+            <div class="muted-note mono" id="preview-meta"></div>
+          </div>
+          <div class="toolbar-group" id="preview-actions"></div>
+        </div>
+        <div class="modal-body" id="preview-body"></div>
+      </div>
+    </div>
+
+    <div id="usage-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="usage-modal-title">
+      <div class="modal-dialog usage-dialog">
+        <div class="modal-header">
+          <div class="row-text">
+            <h3 class="modal-title" id="usage-modal-title">Real Data Usage</h3>
+            <div class="muted-note mono" id="usage-modal-subtitle">Measured network bytes transferred</div>
+          </div>
+          <div class="toolbar-group" id="usage-modal-actions"></div>
+        </div>
+        <div class="modal-body usage-modal-body" id="usage-modal-body"></div>
+      </div>
+    </div>
+
+    <div id="toast-root" class="toast-root" aria-live="polite"></div>
+    <script type="module" src="/js/main.js"></script>
+  </body>
+</html>
