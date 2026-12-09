@@ -17,6 +17,7 @@ import { createThumb, notify, openThumbnailPreview, openWatchPreview } from './u
 
 let activeHoverPreview = null;
 let suggestTimer = null;
+let suggestRequestSeq = 0;
 
 const suggestCache = new Map();
 const searchCache = new Map();
@@ -250,7 +251,20 @@ function buildHighlightedSuggestText(text, query) {
   return wrap;
 }
 
+export function cancelPendingSuggestions() {
+  suggestRequestSeq++;
+  if (suggestTimer) {
+    clearTimeout(suggestTimer);
+    suggestTimer = null;
+  }
+  if (state.suggestController) {
+    state.suggestController.abort();
+    state.suggestController = null;
+  }
+}
+
 export function hideSuggestDropdown() {
+  cancelPendingSuggestions();
   const menu = document.getElementById('suggest-dropdown');
   if (menu) {
     menu.classList.add('hidden');
@@ -326,9 +340,13 @@ export function handleSuggestKeydown(e) {
   } else if (e.key === 'Escape') {
     e.preventDefault();
     hideSuggestDropdown();
-  } else if (e.key === 'Enter' && state.suggestIndex >= 0 && state.suggestions[state.suggestIndex]) {
-    e.preventDefault();
-    selectSuggestion(state.suggestions[state.suggestIndex].text);
+  } else if (e.key === 'Enter') {
+    if (state.suggestIndex >= 0 && state.suggestions[state.suggestIndex]) {
+      e.preventDefault();
+      selectSuggestion(state.suggestions[state.suggestIndex].text);
+    } else {
+      hideSuggestDropdown();
+    }
   }
 }
 
@@ -361,6 +379,7 @@ function mergeSuggestions(query, remoteList) {
 
 export function requestSuggestions(rawQuery) {
   if (suggestTimer) clearTimeout(suggestTimer);
+  const seq = ++suggestRequestSeq;
   const query = rawQuery.trim();
   if (!query || query.length < 2 || looksLikeUrlInput(query)) {
     if (state.suggestController) state.suggestController.abort();
@@ -382,11 +401,14 @@ export function requestSuggestions(rawQuery) {
 
   const cacheKey = query.toLowerCase();
   if (suggestCache.has(cacheKey)) {
-    renderSuggestDropdown(query, mergeSuggestions(query, suggestCache.get(cacheKey)));
+    if (seq === suggestRequestSeq) {
+      renderSuggestDropdown(query, mergeSuggestions(query, suggestCache.get(cacheKey)));
+    }
     return;
   }
 
   suggestTimer = setTimeout(async () => {
+    if (seq !== suggestRequestSeq) return;
     if (state.suggestController) state.suggestController.abort();
     const controller = new AbortController();
     state.suggestController = controller;
@@ -397,7 +419,7 @@ export function requestSuggestions(rawQuery) {
         { signal: controller.signal }
       );
       const data = await readJsonResponse(res);
-      if (state.suggestController !== controller) return;
+      if (state.suggestController !== controller || seq !== suggestRequestSeq) return;
 
       const remoteList = Array.isArray(data.suggestions) ? data.suggestions : [];
       if (suggestCache.size >= 80) {
@@ -569,12 +591,18 @@ function buildSearchRow(video, defPreset) {
   let selectedFormat = defPreset.format;
   let selectedQuality = defPreset.quality;
 
+  const openFromSearch = () => {
+    const queue = (state.searchResult && Array.isArray(state.searchResult.items)) ? state.searchResult.items : [video];
+    const index = queue.findIndex((v) => v.videoId === video.videoId);
+    openWatchPreview(video, { queue, index: Math.max(0, index) });
+  };
+
   const thumbWrap = createThumb(
     video.thumbnail,
     video.title,
     video.duration,
     'thumb-md',
-    () => openWatchPreview(video),
+    openFromSearch,
     'Click to watch with audio & fullscreen'
   );
 
@@ -634,7 +662,7 @@ function buildSearchRow(video, defPreset) {
           className: 'btn-outline btn-sm',
           text: 'Watch',
           title: 'Watch and hear preview with fullscreen',
-          onClick: () => openWatchPreview(video),
+          onClick: openFromSearch,
         }),
         el('button', {
           type: 'button',
@@ -1086,12 +1114,18 @@ export function renderInspectResult() {
       rowSelect.appendChild(el('option', { value: p.id, text: p.label, selected: p.id === currentId }));
     }
 
+    const playlistQueue = filteredEntries.map((e) => e.item.video);
+    const openFromPlaylist = () => {
+      const qIdx = playlistQueue.findIndex((v) => v.videoId === item.video.videoId);
+      openWatchPreview(item.video, { queue: playlistQueue, index: Math.max(0, qIdx) });
+    };
+
     list.appendChild(
       el('div', { className: 'row-item' }, [
         el('div', { className: 'row-left' }, [
           cb,
           el('span', { className: 'muted-note mono', text: String(index + 1) }),
-          createThumb(item.video.thumbnail, item.video.title, item.video.duration, 'thumb-sm', () => openWatchPreview(item.video)),
+          createThumb(item.video.thumbnail, item.video.title, item.video.duration, 'thumb-sm', openFromPlaylist),
           el('div', { className: 'row-text' }, [
             el('div', { className: 'row-title', text: item.video.title }),
             el('div', { className: 'muted-note', text: item.video.channel }),
@@ -1103,7 +1137,7 @@ export function renderInspectResult() {
             type: 'button',
             className: 'btn-outline btn-sm',
             text: 'Watch',
-            onClick: () => openWatchPreview(item.video),
+            onClick: openFromPlaylist,
           }),
           el('button', {
             type: 'button',

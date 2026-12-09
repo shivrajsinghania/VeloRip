@@ -183,7 +183,10 @@ export function openThumbnailPreview(video) {
       type: 'button',
       className: 'btn-primary btn-sm',
       text: 'Watch Preview',
-      onClick: () => openWatchPreview(video),
+      onClick: () => {
+        closePreviewModal();
+        openWatchPreview(video);
+      },
     })
   );
   actionsEl.appendChild(
@@ -202,261 +205,16 @@ export function openThumbnailPreview(video) {
   modal.classList.remove('hidden');
 }
 
-function wireSyncedAudio(vid, aud) {
-  let syncing = false;
-  vid.addEventListener('play', () => {
-    if (Math.abs(aud.currentTime - vid.currentTime) > 0.25) {
-      aud.currentTime = vid.currentTime;
-    }
-    aud.play().catch(() => {});
-  });
-  vid.addEventListener('pause', () => aud.pause());
-  vid.addEventListener('seeking', () => {
-    syncing = true;
-    aud.currentTime = vid.currentTime;
-    setTimeout(() => { syncing = false; }, 120);
-  });
-  vid.addEventListener('ratechange', () => {
-    aud.playbackRate = vid.playbackRate;
-  });
-  vid.addEventListener('volumechange', () => {
-    aud.muted = vid.muted;
-    aud.volume = vid.volume;
-  });
-  vid.addEventListener('waiting', () => aud.pause());
-  vid.addEventListener('playing', () => {
-    if (Math.abs(aud.currentTime - vid.currentTime) > 0.25) {
-      aud.currentTime = vid.currentTime;
-    }
-    if (!vid.paused) aud.play().catch(() => {});
-  });
-  vid.addEventListener('timeupdate', () => {
-    if (syncing || vid.paused) return;
-    if (Math.abs(aud.currentTime - vid.currentTime) > 0.35) {
-      aud.currentTime = vid.currentTime;
-    }
-  });
-  vid.addEventListener('ended', () => aud.pause());
-}
-
-export async function openWatchPreview(video) {
-  if (state.watchPreviewController) {
-    state.watchPreviewController.abort();
-  }
-  const controller = new AbortController();
-  state.watchPreviewController = controller;
-
-  const source = 'youtube';
-  const prefQ = state.settings.previewQuality || '240p';
-
-  const modal = document.getElementById('preview-modal');
-  const titleEl = document.getElementById('preview-title');
-  const metaEl = document.getElementById('preview-meta');
-  const actionsEl = document.getElementById('preview-actions');
-  const bodyEl = document.getElementById('preview-body');
-
-  titleEl.textContent = video.title || 'Video Preview';
-  metaEl.textContent = `${video.channel || source} · Loading ${prefQ} stream with audio...`;
-  actionsEl.textContent = '';
-  bodyEl.textContent = '';
-
-  const fullscreenBtn = el('button', {
-    type: 'button',
-    className: 'btn-outline btn-sm hidden',
-    text: 'Fullscreen',
-  });
-
-  actionsEl.appendChild(fullscreenBtn);
-  actionsEl.appendChild(
-    el('button', {
-      type: 'button',
-      className: 'btn-outline btn-sm',
-      text: 'Inspect Formats',
-      onClick: () => {
-        closePreviewModal();
-        actions.runInspect(video.url, false);
-      },
-    })
-  );
-  actionsEl.appendChild(
-    el('button', { type: 'button', className: 'btn-outline btn-sm', text: 'Close', onClick: closePreviewModal })
-  );
-
-  bodyEl.appendChild(
-    el('div', { className: 'loading-bar', style: 'padding: 28px 12px;' }, [
-      el('span', { className: 'spinner', 'aria-hidden': 'true' }),
-      el('span', { className: 'muted-note', text: `Loading ${prefQ} video + audio stream...` }),
-    ])
-  );
-  modal.classList.remove('hidden');
-
-  try {
-    const res = await fetch(
-      `/api/preview/${encodeURIComponent(source)}/${encodeURIComponent(video.videoId)}/info?mode=watch&q=${encodeURIComponent(prefQ)}`,
-      { signal: controller.signal }
-    );
-    const data = await res.json();
-    if (state.watchPreviewController !== controller) return;
-    if (!res.ok || !data.streamUrl) {
-      throw new Error(data.error || 'Preview stream is unavailable for this video.');
-    }
-
-    bodyEl.textContent = '';
-    const vid = el('video', {
-      src: data.streamUrl,
-      controls: 'true',
-      autoplay: 'true',
-      playsinline: 'true',
-      preload: 'metadata',
-      poster: toTrackedThumbUrl(video.thumbnail) || undefined,
-      className: 'preview-media',
-    });
-    vid.muted = false;
-
-    fullscreenBtn.classList.remove('hidden');
-    fullscreenBtn.onclick = () => requestElementFullscreen(vid);
-
-    let aud = null;
-    if (!data.hasMuxedAudio && data.audioUrl) {
-      aud = el('audio', {
-        src: data.audioUrl,
-        preload: 'metadata',
-      });
-      aud.style.display = 'none';
-      wireSyncedAudio(vid, aud);
-      bodyEl.appendChild(aud);
-    }
-
-    const audioLabel = data.hasAudio
-      ? (data.hasMuxedAudio ? 'Video + Audio' : 'Video + Synced Audio')
-      : 'Video Only';
-    const spec = el('div', {
-      className: 'preview-spec-grid mono',
-      text: `Quality: ${data.quality} · ${audioLabel} · Source: ${source}`,
-    });
-    metaEl.textContent = `${video.channel || source} · ${data.quality} · ${audioLabel}`;
-
-    vid.addEventListener('loadedmetadata', () => {
-      const dims = vid.videoWidth && vid.videoHeight ? `${vid.videoWidth}×${vid.videoHeight}` : data.quality;
-      const dur = Number.isFinite(vid.duration) ? formatDuration(vid.duration) : formatDuration(video.duration);
-      spec.textContent = `Resolution: ${dims} · Duration: ${dur} · ${audioLabel}`;
-      refreshUsage();
-    });
-    vid.addEventListener('error', () => {
-      spec.textContent = 'Could not play preview stream in browser.';
-    });
-
-    bodyEl.appendChild(vid);
-    bodyEl.appendChild(spec);
-    vid.play().catch(() => {});
-    if (aud) aud.play().catch(() => {});
-    refreshUsage();
-  } catch (err) {
-    if (err && err.name === 'AbortError') return;
-    bodyEl.textContent = '';
-    bodyEl.appendChild(
-      el('div', { className: 'alert-error', text: err.message || 'Unable to load video preview.' })
-    );
-  } finally {
-    if (state.watchPreviewController === controller) {
-      state.watchPreviewController = null;
-    }
+export function openWatchPreview(video, opts = {}) {
+  if (actions.openPlayerOnline) {
+    actions.openPlayerOnline(video, opts);
   }
 }
 
-export function openMediaPreview(item, isOfflineLibrary = false) {
-  const modal = document.getElementById('preview-modal');
-  const titleEl = document.getElementById('preview-title');
-  const metaEl = document.getElementById('preview-meta');
-  const actionsEl = document.getElementById('preview-actions');
-  const bodyEl = document.getElementById('preview-body');
-
-  const id = isOfflineLibrary ? item.id : item.serverId;
-  const basePath = isOfflineLibrary
-    ? `/api/library/${encodeURIComponent(id)}/file`
-    : `/api/downloads/${encodeURIComponent(id)}/file`;
-
-  titleEl.textContent = item.fileName || item.title;
-  metaEl.textContent = `${formatQuality(item.format, item.quality)} · Exact Size: ${formatExactSize(item.fileSizeBytes)} · Offline Local File`;
-  actionsEl.textContent = '';
-  bodyEl.textContent = '';
-
-  const inlineUrl = `${basePath}?inline=1`;
-  const spec = el('div', {
-    className: 'preview-spec-grid mono',
-    text: `Exact File Size: ${formatExactSize(item.fileSizeBytes)} · Zero internet used`,
-  });
-
-  if (item.format === 'mp4') {
-    const vid = el('video', {
-      src: inlineUrl,
-      controls: 'true',
-      autoplay: 'true',
-      playsinline: 'true',
-      preload: 'metadata',
-      className: 'preview-media',
-    });
-    actionsEl.appendChild(
-      el('button', {
-        type: 'button',
-        className: 'btn-outline btn-sm',
-        text: 'Fullscreen',
-        onClick: () => requestElementFullscreen(vid),
-      })
-    );
-    vid.addEventListener('loadedmetadata', () => {
-      const dims = vid.videoWidth && vid.videoHeight ? `${vid.videoWidth}×${vid.videoHeight}` : 'Video';
-      const dur = Number.isFinite(vid.duration) ? formatDuration(vid.duration) : formatDuration(item.duration);
-      spec.textContent = `Resolution: ${dims} · Duration: ${dur} · Exact Size: ${formatExactSize(item.fileSizeBytes)} · Offline`;
-    });
-    bodyEl.appendChild(vid);
-  } else {
-    if (item.thumbnail) {
-      const art = el('img', {
-        src: toTrackedThumbUrl(item.thumbnail),
-        alt: item.title,
-        className: 'preview-media',
-        style: 'max-height: 220px;',
-        referrerpolicy: 'no-referrer',
-      });
-      bodyEl.appendChild(art);
-    }
-    const aud = el('audio', {
-      src: inlineUrl,
-      controls: 'true',
-      autoplay: 'true',
-      preload: 'metadata',
-      className: 'preview-audio',
-    });
-    aud.addEventListener('loadedmetadata', () => {
-      const dur = Number.isFinite(aud.duration) ? formatDuration(aud.duration) : formatDuration(item.duration);
-      spec.textContent = `Audio Duration: ${dur} · Exact Size: ${formatExactSize(item.fileSizeBytes)} · Offline`;
-    });
-    bodyEl.appendChild(aud);
+export function openMediaPreview(item, isOfflineLibrary = false, opts = {}) {
+  if (actions.openPlayerOffline) {
+    actions.openPlayerOffline(item, isOfflineLibrary, opts);
   }
-
-  actionsEl.appendChild(
-    el('button', {
-      type: 'button',
-      className: 'btn-primary btn-sm',
-      text: 'Save File',
-      onClick: () => {
-        const a = document.createElement('a');
-        a.href = basePath;
-        if (item.fileName) a.download = item.fileName;
-        a.style.display = 'none';
-        document.body.appendChild(a);
-        a.click();
-        setTimeout(() => a.remove(), 1000);
-      },
-    })
-  );
-  actionsEl.appendChild(
-    el('button', { type: 'button', className: 'btn-outline btn-sm', text: 'Close', onClick: closePreviewModal })
-  );
-
-  bodyEl.appendChild(spec);
-  modal.classList.remove('hidden');
 }
 
 /* Data Usage Modal */

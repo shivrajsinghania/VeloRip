@@ -1,10 +1,34 @@
+# Python caches & virtual environments
 __pycache__/
 *.py[cod]
+*$py.class
+*.egg-info/
 .venv/
 venv/
+env/
+
+# Build & installer outputs (heavy binaries)
 dist/
 build/
-*.log
-.DS_Store
+installer_output/
+*.exe
+*.msi
+*.zip
+
+# Runtime user data, SQLite databases & offline media
 data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
 velorip_usage.json
+
+# Logs, temp files & OS/editor noise
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+.env
+.vscode/

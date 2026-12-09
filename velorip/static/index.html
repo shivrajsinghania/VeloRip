@@ -4,6 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>VeloRip</title>
+    <link rel="icon" type="image/x-icon" href="/VeloRip.ico" />
+    <link rel="shortcut icon" href="/VeloRip.ico" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -26,7 +28,7 @@
       <aside class="sidebar">
         <div class="sidebar-brand">
           <button type="button" class="brand-btn" data-tab="downloader">
-            <span class="brand-mark">VR</span>
+            <img src="/VeloRip.ico" alt="" class="brand-logo" />
             <span>VeloRip</span>
           </button>
         </div>
@@ -93,6 +95,8 @@
             <button type="button" class="btn-outline btn-sm" id="theme-toggle">Light</button>
           </div>
         </header>
+
+        <section id="velorip-player" class="player-root hidden" data-mode="theater" aria-label="Media Player"></section>
 
         <main class="workspace">
           <!-- DOWNLOADER TAB -->

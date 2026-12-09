@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .config import JOB_TTL_SECONDS, LIBRARY_DIR, PROGRESS_RE, WORK_ROOT
+from .config import CREATE_NO_WINDOW, JOB_TTL_SECONDS, LIBRARY_DIR, PROGRESS_RE, WORK_ROOT
 from .db import add_library_item, record_usage
 from .providers import (
     extract_meter_deltas,
@@ -224,6 +224,7 @@ def _run_download_attempt(job: DownloadJob, template: str, client_profile: str |
         env=subprocess_env(),
         bufsize=1,
         shell=False,
+        creationflags=CREATE_NO_WINDOW,
     )
     job.process = proc
 
@@ -433,3 +434,16 @@ def gc_loop() -> None:
                     cleanup_dir(job.work_dir)
                     JOBS.pop(job_id, None)
         prune_caches()
+
+
+def terminate_all_jobs() -> None:
+    """Terminate active download processes cleanly on app exit."""
+    with JOBS_LOCK:
+        for job in list(JOBS.values()):
+            job.status = "canceled"
+            if job.process and job.process.poll() is None:
+                try:
+                    job.process.terminate()
+                except Exception:
+                    pass
+            cleanup_dir(job.work_dir)

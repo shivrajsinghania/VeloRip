@@ -32,6 +32,11 @@ import {
   state,
 } from './state.js';
 import {
+  minimizePlayerIfTheater,
+  openPlayerOffline,
+  openPlayerOnline,
+} from './player.js';
+import {
   closePreviewModal,
   closeUsageModal,
   notify,
@@ -42,6 +47,7 @@ import {
 export function switchTab(tab) {
   stopHoverPreview();
   hideSuggestDropdown();
+  minimizePlayerIfTheater();
   state.tab = tab;
   const titles = {
     downloader: ['Downloader', 'YouTube search, preview & offline library'],
@@ -73,6 +79,8 @@ actions.renderQueue = renderQueue;
 actions.renderHistory = renderHistory;
 actions.renderSettings = renderSettings;
 actions.refreshUsage = refreshUsage;
+actions.openPlayerOnline = openPlayerOnline;
+actions.openPlayerOffline = openPlayerOffline;
 
 function updateBatchCounter() {
   const val = document.getElementById('batch-url-input').value;

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import queue
 import re
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -23,10 +25,16 @@ from .config import (
     ALLOWED_AUDIO_QUALITIES,
     ALLOWED_FORMATS,
     ALLOWED_VIDEO_QUALITIES,
+    CREATE_NO_WINDOW,
+    DATA_DIR,
     HOST,
+    IS_FROZEN,
     LIBRARY_DIR,
+    LIVE_SOURCE_FILE,
     MAX_ACTIVE_JOBS,
+    PACKAGE_DIR,
     PORT,
+    ROOT_DIR,
     STATIC_DIR,
     THUMB_CACHE_MAX,
     is_allowed_thumb_host,
@@ -43,7 +51,16 @@ from .db import (
     reset_usage,
     update_settings,
 )
-from .downloader import JOBS, JOBS_LOCK, DownloadJob, assert_inside_dir, cleanup_dir, gc_loop, run_job_thread
+from .downloader import (
+    JOBS,
+    JOBS_LOCK,
+    DownloadJob,
+    assert_inside_dir,
+    cleanup_dir,
+    gc_loop,
+    run_job_thread,
+    terminate_all_jobs,
+)
 from .providers import (
     evict_preview_cache,
     fetch_suggestions,
@@ -55,6 +72,7 @@ from .providers import (
     safe_int,
     search_media,
     validate_media_url,
+    warm_yt_dlp,
 )
 
 _THUMB_CACHE: dict[str, tuple[str, bytes]] = {}
@@ -261,7 +279,13 @@ class VeloRipHandler(BaseHTTPRequestHandler):
             "mp4",
             "pipe:1",
         ]
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, shell=False)
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            shell=False,
+            creationflags=CREATE_NO_WINDOW,
+        )
         try:
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "video/mp4")
@@ -272,7 +296,7 @@ class VeloRipHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             assert proc.stdout is not None
             while True:
-                chunk = proc.stdout.read(65536)
+                chunk = proc.stdout.read(131072)
                 if not chunk:
                     break
                 record_usage("preview", rx=len(chunk))
@@ -374,7 +398,7 @@ class VeloRipHandler(BaseHTTPRequestHandler):
                     self.end_headers()
 
                     while True:
-                        chunk = upstream.read(65536)
+                        chunk = upstream.read(131072)
                         if not chunk:
                             break
                         record_usage("preview", rx=len(chunk))
@@ -409,6 +433,28 @@ class VeloRipHandler(BaseHTTPRequestHandler):
 
         if route == "/api/settings":
             self.send_json(HTTPStatus.OK, get_settings())
+            return
+
+        if route == "/api/env":
+            live_src = ""
+            if LIVE_SOURCE_FILE.is_file():
+                try:
+                    live_src = LIVE_SOURCE_FILE.read_text(encoding="utf-8").strip()
+                except OSError:
+                    pass
+            self.send_json(
+                HTTPStatus.OK,
+                {
+                    "desktop": os.environ.get("VELORIP_NO_GUI") != "1",
+                    "isFrozen": IS_FROZEN,
+                    "packageDir": str(PACKAGE_DIR),
+                    "staticDir": str(STATIC_DIR),
+                    "rootDir": str(ROOT_DIR),
+                    "dataDir": str(DATA_DIR),
+                    "libraryDir": str(LIBRARY_DIR),
+                    "liveSourcePath": live_src,
+                },
+            )
             return
 
         if route == "/api/usage":
@@ -519,6 +565,7 @@ class VeloRipHandler(BaseHTTPRequestHandler):
                     "videoId": entry["videoId"],
                     "mode": entry["mode"],
                     "quality": entry["quality"],
+                    "availableQualities": entry.get("availableQualities") or [entry["quality"]],
                     "hasMuxedAudio": entry["hasMuxedAudio"],
                     "hasAudio": entry["hasAudio"],
                     "width": entry["width"],
@@ -714,10 +761,18 @@ class VeloRipServer(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
-def main() -> None:
-    import os
+def _create_server_with_fallback() -> VeloRipServer:
+    for candidate_port in [PORT, *range(PORT + 1, PORT + 11), 0]:
+        try:
+            return VeloRipServer((HOST, candidate_port), VeloRipHandler)
+        except OSError:
+            continue
+    return VeloRipServer((HOST, 0), VeloRipHandler)
 
+
+def main() -> None:
     init_db()
+    threading.Thread(target=warm_yt_dlp, daemon=True).start()
     if not is_yt_dlp_ready():
         try:
             find_yt_dlp()
@@ -725,16 +780,41 @@ def main() -> None:
             print(f"Warning: {err}")
 
     threading.Thread(target=gc_loop, daemon=True).start()
-    server = VeloRipServer((HOST, PORT), VeloRipHandler)
-    url = f"http://{HOST}:{PORT}"
+    server = _create_server_with_fallback()
+    actual_port = server.server_address[1]
+    url = f"http://{HOST}:{actual_port}"
+
+    shutdown_once = threading.Event()
+
+    def _shutdown() -> None:
+        if shutdown_once.is_set():
+            return
+        shutdown_once.set()
+        terminate_all_jobs()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    if os.environ.get("VELORIP_NO_GUI") != "1":
+        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+        server_thread.start()
+        try:
+            from .desktop import launch_desktop_window
+
+            if launch_desktop_window(url, on_close=_shutdown):
+                _shutdown()
+                server.server_close()
+                return
+        except Exception as err:
+            print(f"Desktop window unavailable, falling back to browser: {err}")
+
     print(f"VeloRip running at {url}")
     print("Press Ctrl+C to stop.")
 
     if os.environ.get("NO_BROWSER") != "1":
-        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
 
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nShutting down VeloRip...")
+        _shutdown()
         server.server_close()

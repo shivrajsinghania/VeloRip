@@ -21,7 +21,16 @@ import {
 } from './state.js';
 import { createThumb, notify, openMediaPreview, updateCounts } from './ui.js';
 
-export function triggerFileDownload(serverId, fileName, isLibrary = false) {
+export async function triggerFileDownload(serverId, fileName, isLibrary = false) {
+  if (window.pywebview?.api?.save_file_as) {
+    const res = await window.pywebview.api.save_file_as(serverId, fileName || '', Boolean(isLibrary));
+    if (res?.ok) {
+      notify('File exported', res.path);
+    } else if (res && !res.canceled && res.error) {
+      notify('Save failed', res.error);
+    }
+    return;
+  }
   const a = document.createElement('a');
   a.href = isLibrary
     ? `/api/library/${encodeURIComponent(serverId)}/file`
@@ -122,7 +131,9 @@ async function startJob(job) {
         job.totalSizeText = payload.totalSizeText || '';
         job.fileSizeBytes = payload.fileSizeBytes;
         job.fileName = payload.fileName;
-        triggerFileDownload(job.serverId, job.fileName);
+        if (!window.pywebview?.api) {
+          triggerFileDownload(job.serverId, job.fileName);
+        }
 
         state.history = [
           {
@@ -528,10 +539,15 @@ export function renderHistory() {
   });
 
   const list = el('div', { className: 'row-list' });
+  const offlineQueue = filtered.filter((e) => e.offlineReady);
   if (filtered.length === 0) {
     list.appendChild(el('div', { className: 'empty-state muted-note', text: 'No matching entries.' }));
   } else {
     for (const entry of filtered) {
+      const openOfflineFromHistory = () => {
+        const idx = offlineQueue.findIndex((x) => x.id === entry.id);
+        openMediaPreview(entry, true, { queue: offlineQueue, index: Math.max(0, idx) });
+      };
       const rowActions = [];
       if (entry.offlineReady) {
         rowActions.push(
@@ -540,7 +556,7 @@ export function renderHistory() {
             className: 'btn-primary btn-sm',
             text: 'Play Offline',
             title: 'Watch or listen without internet',
-            onClick: () => openMediaPreview(entry, true),
+            onClick: openOfflineFromHistory,
           }),
           el('button', {
             type: 'button',
@@ -549,6 +565,17 @@ export function renderHistory() {
             onClick: () => triggerFileDownload(entry.id, entry.fileName, true),
           })
         );
+        if (window.pywebview?.api?.reveal_file) {
+          rowActions.push(
+            el('button', {
+              type: 'button',
+              className: 'btn-outline btn-sm',
+              text: 'Folder',
+              title: 'Show file in Windows Explorer',
+              onClick: () => window.pywebview.api.reveal_file(entry.id, true),
+            })
+          );
+        }
       } else {
         rowActions.push(
           el('button', {
@@ -593,7 +620,7 @@ export function renderHistory() {
               entry.title,
               entry.duration,
               'thumb-sm',
-              entry.offlineReady ? () => openMediaPreview(entry, true) : null,
+              entry.offlineReady ? openOfflineFromHistory : null,
               entry.offlineReady ? 'Click to play offline' : ''
             ),
             el('div', { className: 'row-text' }, [
@@ -780,4 +807,144 @@ export function renderSettings() {
   ]);
 
   root.appendChild(panel);
+
+  const liveBox = el('div', { className: 'panel-flush' }, [
+    el('div', { className: 'toolbar' }, [
+      el('div', {}, [
+        el('h2', { className: 'panel-title', text: 'Desktop App & Live Editing' }),
+        el('div', {
+          className: 'muted-note',
+          text: 'Edit HTML/CSS/JS/Python directly without rebuilding the EXE, or link your Git source folder.',
+        }),
+      ]),
+    ]),
+    el('div', { className: 'settings-grid', id: 'live-env-body' }, [
+      el('div', { className: 'setting-row' }, [
+        el('span', { className: 'muted-note', text: 'Loading app paths...' }),
+      ]),
+    ]),
+  ]);
+  root.appendChild(liveBox);
+
+  (async () => {
+    const body = document.getElementById('live-env-body');
+    if (!body) return;
+    let env = null;
+    try {
+      if (window.pywebview?.api?.get_env_info) {
+        env = await window.pywebview.api.get_env_info();
+      } else {
+        const res = await fetch('/api/env');
+        env = await readJsonResponse(res);
+      }
+    } catch {}
+    if (!env || !body.isConnected) return;
+
+    body.textContent = '';
+    const hasDesktop = Boolean(window.pywebview?.api);
+
+    body.appendChild(
+      el('div', { className: 'setting-row' }, [
+        el('div', { className: 'setting-info' }, [
+          el('div', { className: 'setting-title', text: 'Editable Source & Static UI Folder' }),
+          el('div', { className: 'setting-desc mono', text: env.packageDir || '—' }),
+        ]),
+        el('div', { className: 'toolbar-group' }, [
+          hasDesktop
+            ? el('button', {
+                type: 'button',
+                className: 'btn-outline btn-sm',
+                text: 'Open Source Folder',
+                onClick: () => window.pywebview.api.open_folder('package'),
+              })
+            : null,
+          el('button', {
+            type: 'button',
+            className: 'btn-outline btn-sm',
+            text: 'Reload UI',
+            title: 'Reload HTML/CSS/JS changes immediately',
+            onClick: () => window.location.reload(),
+          }),
+        ]),
+      ])
+    );
+
+    body.appendChild(
+      el('div', { className: 'setting-row' }, [
+        el('div', { className: 'setting-info' }, [
+          el('div', { className: 'setting-title', text: 'Offline Library Folder' }),
+          el('div', { className: 'setting-desc mono', text: env.libraryDir || '—' }),
+        ]),
+        hasDesktop
+          ? el('button', {
+              type: 'button',
+              className: 'btn-outline btn-sm',
+              text: 'Open Library Folder',
+              onClick: () => window.pywebview.api.open_folder('library'),
+            })
+          : null,
+      ])
+    );
+
+    if (hasDesktop) {
+      const pathInput = el('input', {
+        type: 'text',
+        className: 'text-input mono',
+        style: 'min-width: 260px; font-size: 12px;',
+        placeholder: 'e.g. C:\\Users\\pc\\Documents\\VeloRip',
+        value: env.liveSourcePath || '',
+      });
+
+      body.appendChild(
+        el('div', { className: 'setting-row' }, [
+          el('div', { className: 'setting-info' }, [
+            el('div', { className: 'setting-title', text: 'Live Git/Repo Source Override' }),
+            el('div', {
+              className: 'setting-desc',
+              text: 'Point the built EXE to any local VeloRip folder so edits take effect without rebuilding.',
+            }),
+          ]),
+          el('div', { className: 'toolbar-group' }, [
+            pathInput,
+            el('button', {
+              type: 'button',
+              className: 'btn-outline btn-sm',
+              text: 'Browse',
+              onClick: async () => {
+                const r = await window.pywebview.api.pick_live_source_folder();
+                if (r?.ok) {
+                  pathInput.value = r.liveSourcePath || '';
+                  notify('Live source linked', 'Click Restart App to load from this folder.');
+                } else if (r && !r.canceled && r.error) {
+                  notify('Invalid folder', r.error);
+                }
+              },
+            }),
+            el('button', {
+              type: 'button',
+              className: 'btn-outline btn-sm',
+              text: 'Apply',
+              onClick: async () => {
+                const r = await window.pywebview.api.set_live_source_path(pathInput.value);
+                if (r?.ok) {
+                  notify(
+                    r.liveSourcePath ? 'Live source saved' : 'Live source cleared',
+                    'Restart App to apply Python changes.'
+                  );
+                } else if (r?.error) {
+                  notify('Invalid folder', r.error);
+                }
+              },
+            }),
+            el('button', {
+              type: 'button',
+              className: 'btn-primary btn-sm',
+              text: 'Restart App',
+              onClick: () => window.pywebview.api.restart_app(),
+            }),
+          ]),
+        ])
+      );
+    }
+  })();
 }

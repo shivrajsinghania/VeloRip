@@ -90,6 +90,8 @@ export const actions = {
   renderHistory: () => {},
   renderSettings: () => {},
   refreshUsage: async () => {},
+  openPlayerOnline: null,
+  openPlayerOffline: null,
 };
 
 let _idbPromise = null;

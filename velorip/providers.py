@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import http.client
 import importlib.util
 import json
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -19,11 +21,13 @@ from typing import Any
 from .config import (
     ALLOWED_PREVIEW_QUALITIES,
     ALLOWED_YOUTUBE_HOSTS,
+    CREATE_NO_WINDOW,
     INSPECT_CACHE_TTL_SECONDS,
     MAX_SEARCH_RESULTS,
     METER_FILE,
     PLAYLIST_ID_RE,
     PREVIEW_CACHE_TTL_SECONDS,
+    RAW_INFO_CACHE_TTL_SECONDS,
     SUGGEST_CACHE_TTL_SECONDS,
     YOUTUBE_VIDEO_ID_RE,
 )
@@ -42,6 +46,13 @@ _INSPECT_CACHE_LOCK = threading.Lock()
 
 _SEARCH_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _SEARCH_CACHE_LOCK = threading.Lock()
+
+_RAW_INFO_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_RAW_INFO_CACHE_LOCK = threading.Lock()
+
+_METER_TLS = threading.local()
+_INPROCESS_METER_INSTALLED = False
+_INPROCESS_METER_LOCK = threading.Lock()
 
 
 def safe_int(value: Any, default: int = 0) -> int:
@@ -77,6 +88,8 @@ def is_yt_dlp_ready() -> bool:
 
 
 def _python_yt_dlp_cmd() -> list[str]:
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--meter"]
     if METER_FILE.is_file():
         return [sys.executable, "-u", str(METER_FILE)]
     return [sys.executable, "-u", "-m", "yt_dlp"]
@@ -97,6 +110,7 @@ def find_yt_dlp() -> list[str]:
             subprocess.check_call(
                 [sys.executable, "-m", "pip", "install", "--quiet", "yt-dlp"],
                 shell=False,
+                creationflags=CREATE_NO_WINDOW,
             )
             importlib.invalidate_caches()
             if importlib.util.find_spec("yt_dlp") is not None:
@@ -166,7 +180,111 @@ def friendly_error(stderr: str) -> str:
     return "Could not extract media. Please check the link and try again."
 
 
+def _install_inprocess_meter() -> None:
+    global _INPROCESS_METER_INSTALLED
+    if _INPROCESS_METER_INSTALLED:
+        return
+    with _INPROCESS_METER_LOCK:
+        if _INPROCESS_METER_INSTALLED:
+            return
+        orig_readinto = socket.SocketIO.readinto
+        orig_http_send = http.client.HTTPConnection.send
+
+        def metered_readinto(self: socket.SocketIO, b: bytearray | memoryview) -> int | None:
+            n = orig_readinto(self, b)
+            if n and n > 0 and getattr(_METER_TLS, "active", False):
+                _METER_TLS.rx = getattr(_METER_TLS, "rx", 0) + n
+            return n
+
+        def metered_http_send(self: http.client.HTTPConnection, data: object) -> None:
+            if getattr(_METER_TLS, "active", False) and isinstance(data, (bytes, bytearray, memoryview)):
+                _METER_TLS.tx = getattr(_METER_TLS, "tx", 0) + len(data)
+            return orig_http_send(self, data)
+
+        socket.SocketIO.readinto = metered_readinto  # type: ignore[method-assign]
+        http.client.HTTPConnection.send = metered_http_send  # type: ignore[method-assign]
+        _INPROCESS_METER_INSTALLED = True
+
+
+def warm_yt_dlp() -> None:
+    """Pre-import yt_dlp in background so first search/watch has zero import lag."""
+    try:
+        if importlib.util.find_spec("yt_dlp") is not None:
+            import yt_dlp  # noqa: F401
+    except Exception:
+        pass
+
+
+def _parse_ydl_opts(args: list[str], timeout: int) -> tuple[dict[str, Any], str]:
+    opts: dict[str, Any] = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "ignoreerrors": False,
+        "socket_timeout": max(8, min(30, timeout)),
+    }
+    target_url = ""
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "--flat-playlist":
+            opts["extract_flat"] = "in_playlist"
+        elif tok == "--no-playlist":
+            opts["noplaylist"] = True
+        elif tok == "--playlist-end" and i + 1 < len(args):
+            i += 1
+            opts["playlistend"] = safe_int(args[i], 50)
+        elif tok == "--extractor-args" and i + 1 < len(args):
+            i += 1
+            raw_ea = args[i]
+            if ":" in raw_ea:
+                ie_name, kv_str = raw_ea.split(":", 1)
+                ea_map: dict[str, list[str]] = {}
+                for part in kv_str.split(";"):
+                    if "=" in part:
+                        k, v = part.split("=", 1)
+                        ea_map[k.strip()] = [x.strip() for x in v.split(",") if x.strip()]
+                if ea_map:
+                    opts.setdefault("extractor_args", {})[ie_name.strip()] = ea_map
+        elif tok in {"--dump-single-json", "--no-warnings", "--skip-download"}:
+            pass
+        elif not tok.startswith("-"):
+            target_url = tok
+        i += 1
+    return opts, target_url
+
+
 def run_yt_dlp_json(args: list[str], timeout: int = 45, usage_category: str = "navigation") -> dict[str, Any]:
+    if importlib.util.find_spec("yt_dlp") is not None:
+        _install_inprocess_meter()
+        import yt_dlp  # type: ignore[import-not-found]
+
+        opts, target_url = _parse_ydl_opts(args, timeout)
+        if target_url:
+            _METER_TLS.active = True
+            _METER_TLS.rx = 0
+            _METER_TLS.tx = 0
+            try:
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(target_url, download=False)
+                if not isinstance(info, dict):
+                    raise RuntimeError("Could not extract media. Please check the link and try again.")
+                sanitized = ydl.sanitize_info(info)
+                rx_bytes = getattr(_METER_TLS, "rx", 0)
+                tx_bytes = getattr(_METER_TLS, "tx", 0)
+                if rx_bytes == 0:
+                    rx_bytes = len(json.dumps(sanitized, default=str).encode("utf-8", errors="ignore"))
+                record_usage(usage_category, rx=rx_bytes, tx=tx_bytes, count=1)
+                return sanitized
+            except Exception as err:
+                rx_bytes = getattr(_METER_TLS, "rx", 0)
+                tx_bytes = getattr(_METER_TLS, "tx", 0)
+                record_usage(usage_category, rx=rx_bytes, tx=tx_bytes, count=1)
+                msg = str(err)
+                raise RuntimeError(friendly_error(msg if "ERROR:" in msg else f"ERROR: {msg}")) from err
+            finally:
+                _METER_TLS.active = False
+
     yt_dlp_cmd = find_yt_dlp()
     try:
         proc = subprocess.run(
@@ -178,6 +296,7 @@ def run_yt_dlp_json(args: list[str], timeout: int = 45, usage_category: str = "n
             env=subprocess_env(),
             timeout=timeout,
             shell=False,
+            creationflags=CREATE_NO_WINDOW,
         )
     except subprocess.TimeoutExpired as err:
         raise RuntimeError("Upstream took too long to respond. Please try again.") from err
@@ -479,6 +598,23 @@ def fetch_oembed(video_id: str) -> dict[str, Any] | None:
     return None
 
 
+def _get_cached_raw_info(cache_key: str) -> dict[str, Any] | None:
+    now = time.time()
+    with _RAW_INFO_CACHE_LOCK:
+        cached = _RAW_INFO_CACHE.get(cache_key)
+        if cached and (now - cached[0]) < RAW_INFO_CACHE_TTL_SECONDS:
+            return cached[1]
+    return None
+
+
+def _store_raw_info(cache_key: str, info: dict[str, Any]) -> None:
+    with _RAW_INFO_CACHE_LOCK:
+        if len(_RAW_INFO_CACHE) >= 80:
+            oldest = min(_RAW_INFO_CACHE.keys(), key=lambda k: _RAW_INFO_CACHE[k][0])
+            _RAW_INFO_CACHE.pop(oldest, None)
+        _RAW_INFO_CACHE[cache_key] = (time.time(), info)
+
+
 def inspect_single_video(video_id: str, canonical_url: str, source: str = "youtube") -> dict[str, Any]:
     cache_key = f"{source}:{video_id}"
     now = time.time()
@@ -488,35 +624,38 @@ def inspect_single_video(video_id: str, canonical_url: str, source: str = "youtu
             return cached[1]
 
     try:
-        try:
-            info = run_yt_dlp_json(
-                [
-                    "--dump-single-json",
-                    "--no-playlist",
-                    "--no-warnings",
-                    "--skip-download",
-                    canonical_url,
-                ],
-                timeout=45,
-                usage_category="navigation",
-            )
-        except Exception:
-            if source == "youtube":
+        info = _get_cached_raw_info(cache_key)
+        if info is None:
+            try:
                 info = run_yt_dlp_json(
                     [
                         "--dump-single-json",
                         "--no-playlist",
                         "--no-warnings",
                         "--skip-download",
-                        "--extractor-args",
-                        "youtube:player_client=android,ios,ios_producer",
                         canonical_url,
                     ],
                     timeout=45,
                     usage_category="navigation",
                 )
-            else:
-                raise
+            except Exception:
+                if source == "youtube":
+                    info = run_yt_dlp_json(
+                        [
+                            "--dump-single-json",
+                            "--no-playlist",
+                            "--no-warnings",
+                            "--skip-download",
+                            "--extractor-args",
+                            "youtube:player_client=android,ios,ios_producer",
+                            canonical_url,
+                        ],
+                        timeout=45,
+                        usage_category="navigation",
+                    )
+                else:
+                    raise
+            _store_raw_info(cache_key, info)
 
         vid = info.get("id") or video_id
         formats = build_formats_from_info(info)
@@ -902,14 +1041,20 @@ def pick_preview_streams(
 
     video_fmt, quality_label = picked
     has_muxed_audio = video_fmt.get("acodec") not in {None, "none"}
-    audio_fmt = None
-    if mode == "watch" and not has_muxed_audio:
-        audio_fmt = _pick_best_audio_stream(raw_formats)
+    audio_fmt = _pick_best_audio_stream(raw_formats) if mode == "watch" else None
+
+    all_pool = direct_videos if direct_videos else hls_videos
+    avail_qualities = [
+        lbl
+        for lbl, lo, hi in [("144p", 90, 179), ("240p", 180, 240), ("360p", 241, 360), ("480p", 361, 480)]
+        if any(lo <= p[1] <= hi for p in all_pool)
+    ]
 
     return {
         "video": video_fmt,
         "audio": audio_fmt,
         "quality": quality_label,
+        "availableQualities": avail_qualities or [quality_label],
         "isHls": is_hls,
         "hasMuxedAudio": has_muxed_audio,
         "hasAudio": has_muxed_audio or (audio_fmt is not None),
@@ -944,6 +1089,10 @@ def prune_caches() -> None:
         for k in list(_SEARCH_CACHE.keys()):
             if (now - _SEARCH_CACHE[k][0]) > INSPECT_CACHE_TTL_SECONDS:
                 _SEARCH_CACHE.pop(k, None)
+    with _RAW_INFO_CACHE_LOCK:
+        for k in list(_RAW_INFO_CACHE.keys()):
+            if (now - _RAW_INFO_CACHE[k][0]) > RAW_INFO_CACHE_TTL_SECONDS:
+                _RAW_INFO_CACHE.pop(k, None)
 
 
 def resolve_preview_stream(
@@ -960,6 +1109,7 @@ def resolve_preview_stream(
     safe_mode = "watch" if mode == "watch" else "hover"
     safe_q = preferred_quality if preferred_quality in ALLOWED_PREVIEW_QUALITIES else "240p"
     cache_key = f"{safe_source}:{video_id}:{safe_mode}:{safe_q}"
+    raw_cache_key = f"{safe_source}:{video_id}"
 
     now = time.time()
     if not force_refresh:
@@ -977,37 +1127,47 @@ def resolve_preview_stream(
                 if cached and (now - cached["cachedAt"]) < PREVIEW_CACHE_TTL_SECONDS:
                     return cached
 
-        canon_url = canonical_video_url(safe_source, video_id)
-        client_attempts: list[list[str]] = [
-            [],
-            ["--extractor-args", "youtube:player_client=android,web"],
-        ]
-
         picked: dict[str, Any] | None = None
         chosen_info: dict[str, Any] = {}
         last_err: Exception | None = None
 
-        for extra_args in client_attempts:
-            try:
-                info = run_yt_dlp_json(
-                    [
-                        "--dump-single-json",
-                        "--no-playlist",
-                        "--no-warnings",
-                        "--skip-download",
-                        *extra_args,
-                        canon_url,
-                    ],
-                    timeout=30,
-                    usage_category="preview",
-                )
-                candidate = pick_preview_streams(info.get("formats") or [], mode=safe_mode, preferred_quality=safe_q)
+        if not force_refresh:
+            cached_raw = _get_cached_raw_info(raw_cache_key)
+            if cached_raw is not None:
+                candidate = pick_preview_streams(cached_raw.get("formats") or [], mode=safe_mode, preferred_quality=safe_q)
                 if candidate:
                     picked = candidate
-                    chosen_info = info
-                    break
-            except Exception as err:
-                last_err = err
+                    chosen_info = cached_raw
+
+        if not picked:
+            canon_url = canonical_video_url(safe_source, video_id)
+            client_attempts: list[list[str]] = [
+                [],
+                ["--extractor-args", "youtube:player_client=android,web"],
+            ]
+
+            for extra_args in client_attempts:
+                try:
+                    info = run_yt_dlp_json(
+                        [
+                            "--dump-single-json",
+                            "--no-playlist",
+                            "--no-warnings",
+                            "--skip-download",
+                            *extra_args,
+                            canon_url,
+                        ],
+                        timeout=30,
+                        usage_category="preview",
+                    )
+                    candidate = pick_preview_streams(info.get("formats") or [], mode=safe_mode, preferred_quality=safe_q)
+                    if candidate:
+                        picked = candidate
+                        chosen_info = info
+                        _store_raw_info(raw_cache_key, info)
+                        break
+                except Exception as err:
+                    last_err = err
 
         if not picked:
             if last_err:
@@ -1042,6 +1202,7 @@ def resolve_preview_stream(
             "videoId": video_id,
             "mode": safe_mode,
             "quality": picked["quality"],
+            "availableQualities": picked.get("availableQualities") or [picked["quality"]],
             "isHls": picked["isHls"],
             "hasMuxedAudio": picked["hasMuxedAudio"],
             "hasAudio": picked["hasAudio"],
